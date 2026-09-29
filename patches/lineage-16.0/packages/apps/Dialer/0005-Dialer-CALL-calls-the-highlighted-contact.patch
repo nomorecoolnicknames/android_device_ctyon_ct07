@@ -1,0 +1,195 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Tue, 29 Sep 2026 19:22:12 +0300
+Subject: [PATCH] Dialer: CALL calls the highlighted contact
+
+The green CALL key on an item highlighted with the D-pad in a list of
+the dialer did nothing useful. It now calls:
+
+- a contact of the contacts tab: at its default or only number, or
+  after the number picker when it has several; OK keeps opening the
+  contact;
+- a speed dial tile and a number found by the search: as a click on
+  them does.
+
+With the dialpad shown, CALL keeps dialling the typed number.
+---
+ .../android/dialer/app/DialtactsActivity.java | 69 +++++++++++++++++++
+ .../contactsfragment/ContactViewHolder.java   |  6 +-
+ .../contactsfragment/ContactsFragment.java    | 17 +++++
+ 3 files changed, 91 insertions(+), 1 deletion(-)
+
+diff --git a/java/com/android/dialer/app/DialtactsActivity.java b/java/com/android/dialer/app/DialtactsActivity.java
+index 9d98031..0da5374 100644
+--- a/java/com/android/dialer/app/DialtactsActivity.java
++++ b/java/com/android/dialer/app/DialtactsActivity.java
+@@ -59,10 +59,13 @@ import android.view.View.OnDragListener;
+ import android.view.ViewGroup;
+ import android.view.animation.Animation;
+ import android.view.animation.AnimationUtils;
++import android.widget.AbsListView;
+ import android.widget.AbsListView.OnScrollListener;
++import android.widget.AdapterView;
+ import android.widget.EditText;
+ import android.widget.ImageButton;
+ import android.widget.ImageView;
++import android.widget.ListView;
+ import android.widget.PopupMenu;
+ import android.widget.TextView;
+ import android.widget.Toast;
+@@ -78,6 +81,7 @@ import com.android.dialer.app.calllog.CallLogAdapter;
+ import com.android.dialer.app.calllog.CallLogFragment;
+ import com.android.dialer.app.calllog.CallLogNotificationsService;
+ import com.android.dialer.app.calllog.IntentProvider;
++import com.android.dialer.app.list.DialerPhoneNumberListAdapter;
+ import com.android.dialer.app.list.DialtactsPagerAdapter;
+ import com.android.dialer.app.list.DialtactsPagerAdapter.TabIndex;
+ import com.android.dialer.app.list.DragDropController;
+@@ -86,6 +90,7 @@ import com.android.dialer.app.list.OldSpeedDialFragment;
+ import com.android.dialer.app.list.OnDragDropListener;
+ import com.android.dialer.app.list.OnListFragmentScrolledListener;
+ import com.android.dialer.app.list.PhoneFavoriteSquareTileView;
++import com.android.dialer.app.list.PhoneFavoriteTileView;
+ import com.android.dialer.app.list.RegularSearchFragment;
+ import com.android.dialer.app.list.SearchFragment;
+ import com.android.dialer.app.list.SmartDialSearchFragment;
+@@ -1395,6 +1400,14 @@ public class DialtactsActivity extends TransactionSafeActivity
+         return true;
+       }
+     }
++    // CALL on a contact highlighted in a list calls it; see callHighlighted().
++    if (keyCode == KeyEvent.KEYCODE_CALL
++        && !isDialpadShown
++        && !stateSaved
++        && focus != null
++        && callHighlighted(focus, event)) {
++      return true;
++    }
+     if (!otherTextField
+         && !stateSaved
+         && (dialKey || keyCode == KeyEvent.KEYCODE_CALL || keyCode == KeyEvent.KEYCODE_BACK)) {
+@@ -1414,6 +1427,62 @@ public class DialtactsActivity extends TransactionSafeActivity
+     return super.dispatchKeyEvent(event);
+   }
+ 
++  /**
++   * CALL on the item highlighted with the D-pad in a list (keypad phones). A contact of the
++   * contacts tab is called at its default or only number, the number picker opening when it has
++   * several; OK keeps opening the contact. A speed dial tile and a number found by the search are
++   * called as a click on them calls them.
++   *
++   * @return whether the key was taken
++   */
++  private boolean callHighlighted(View focus, KeyEvent event) {
++    final boolean act =
++        event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0;
++    final Uri contactUri = ContactsFragment.getContactUri(focus);
++    if (contactUri != null) {
++      if (act) {
++        onPickDataUri(
++            contactUri,
++            false /* isVideoCall */,
++            CallSpecificAppData.newBuilder()
++                .setAllowAssistedDialing(true)
++                .setCallInitiationType(CallInitiationType.Type.UNKNOWN_INITIATION)
++                .build());
++      }
++      return true;
++    }
++    if (!(focus instanceof AbsListView)) {
++      return false;
++    }
++    final AbsListView list = (AbsListView) focus;
++    final View item = list.getSelectedView();
++    final int position = list.getSelectedItemPosition();
++    if (item == null || position == AdapterView.INVALID_POSITION) {
++      return false;
++    }
++    if (item instanceof PhoneFavoriteTileView) {
++      if (act) {
++        item.performClick();
++      }
++      return true;
++    }
++    if (regularSearchFragment != null
++        && regularSearchFragment.isAdded()
++        && list == regularSearchFragment.getListView()) {
++      final int type =
++          ((DialerPhoneNumberListAdapter) regularSearchFragment.getAdapter())
++              .getShortcutTypeFromPosition(position - ((ListView) list).getHeaderViewsCount());
++      if (type == DialerPhoneNumberListAdapter.SHORTCUT_INVALID
++          || type == DialerPhoneNumberListAdapter.SHORTCUT_DIRECT_CALL) {
++        if (act) {
++          list.performItemClick(item, position, list.getSelectedItemId());
++        }
++        return true;
++      }
++    }
++    return false;
++  }
++
+   @Override
+   public void onBackPressed() {
+     PerformanceReport.recordClick(UiAction.Type.PRESS_ANDROID_BACK_BUTTON);
+diff --git a/java/com/android/dialer/contactsfragment/ContactViewHolder.java b/java/com/android/dialer/contactsfragment/ContactViewHolder.java
+index 2730c0d..5be6048 100644
+--- a/java/com/android/dialer/contactsfragment/ContactViewHolder.java
++++ b/java/com/android/dialer/contactsfragment/ContactViewHolder.java
+@@ -32,6 +32,7 @@ import com.android.dialer.logging.Logger;
+ /** View holder for a contact. */
+ final class ContactViewHolder extends RecyclerView.ViewHolder implements OnClickListener {
+ 
++  private final View clickTarget;
+   private final TextView header;
+   private final TextView name;
+   private final QuickContactBadge photo;
+@@ -46,7 +47,8 @@ final class ContactViewHolder extends RecyclerView.ViewHolder implements OnClick
+     super(itemView);
+     this.onContactSelectedListener = Assert.isNotNull(onContactSelectedListener);
+     context = itemView.getContext();
+-    itemView.findViewById(R.id.click_target).setOnClickListener(this);
++    clickTarget = itemView.findViewById(R.id.click_target);
++    clickTarget.setOnClickListener(this);
+     header = itemView.findViewById(R.id.header);
+     name = itemView.findViewById(R.id.contact_name);
+     photo = itemView.findViewById(R.id.photo);
+@@ -65,6 +67,8 @@ final class ContactViewHolder extends RecyclerView.ViewHolder implements OnClick
+     Assert.checkArgument(!TextUtils.isEmpty(displayName));
+     this.contactUri = contactUri;
+     this.contactId = contactId;
++    // For the CALL key on the focused row, see ContactsFragment#getContactUri(View).
++    clickTarget.setTag(R.id.click_target, contactUri);
+     this.headerText = headerText;
+ 
+     name.setText(displayName);
+diff --git a/java/com/android/dialer/contactsfragment/ContactsFragment.java b/java/com/android/dialer/contactsfragment/ContactsFragment.java
+index 794a5b9..8821347 100644
+--- a/java/com/android/dialer/contactsfragment/ContactsFragment.java
++++ b/java/com/android/dialer/contactsfragment/ContactsFragment.java
+@@ -381,6 +381,23 @@ public class ContactsFragment extends Fragment
+   }
+ 
+   /** Listener to notify parents when a contact is selected. */
++  /**
++   * The contact of the row of the list that contains the view (for example the view focused with
++   * the D-pad), or null if the view is not in a row.
++   */
++  @Nullable
++  public static Uri getContactUri(@Nullable View view) {
++    for (View v = view;
++        v != null;
++        v = v.getParent() instanceof View ? (View) v.getParent() : null) {
++      Object tag = v.getTag(R.id.click_target);
++      if (tag instanceof Uri) {
++        return (Uri) tag;
++      }
++    }
++    return null;
++  }
++
+   public interface OnContactSelectedListener {
+ 
+     /** Called when a contact is selected in {@link ContactsFragment}. */
+-- 
+2.39.5
+

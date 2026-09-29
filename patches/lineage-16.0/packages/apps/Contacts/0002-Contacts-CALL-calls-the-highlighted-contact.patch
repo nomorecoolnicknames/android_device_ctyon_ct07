@@ -1,0 +1,222 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Tue, 29 Sep 2026 19:22:12 +0300
+Subject: [PATCH] Contacts: CALL calls the highlighted contact
+
+On a keypad phone the green CALL key on a contact of the list only
+opened the dialer with an empty number. CALL on the contact highlighted
+with the D-pad now calls it: at once when it has one number or a
+default one, otherwise after a list of its numbers (type and number) to
+choose from with the D-pad; a contact without a number is opened
+instead. OK keeps opening the contact.
+---
+ .../contacts/activities/PeopleActivity.java   |  29 ++++
+ .../interactions/CallContactInteraction.java  | 135 ++++++++++++++++++
+ 2 files changed, 164 insertions(+)
+ create mode 100644 src/com/android/contacts/interactions/CallContactInteraction.java
+
+diff --git a/src/com/android/contacts/activities/PeopleActivity.java b/src/com/android/contacts/activities/PeopleActivity.java
+index 9e94ff1..eda5df3 100644
+--- a/src/com/android/contacts/activities/PeopleActivity.java
++++ b/src/com/android/contacts/activities/PeopleActivity.java
+@@ -55,6 +55,7 @@ import android.view.ViewGroup;
+ import android.view.accessibility.AccessibilityEvent;
+ import android.view.accessibility.AccessibilityManager;
+ import android.widget.ImageButton;
++import android.widget.ListView;
+ import android.widget.Toast;
+ 
+ import com.android.contacts.AppCompatContactsActivity;
+@@ -69,6 +70,7 @@ import com.android.contacts.group.GroupListItem;
+ import com.android.contacts.group.GroupMembersFragment;
+ import com.android.contacts.group.GroupNameEditDialogFragment;
+ import com.android.contacts.group.GroupUtil;
++import com.android.contacts.interactions.CallContactInteraction;
+ import com.android.contacts.list.AccountFilterActivity;
+ import com.android.contacts.list.ContactListFilter;
+ import com.android.contacts.list.ContactListFilterController;
+@@ -760,6 +762,17 @@ public class PeopleActivity extends AppCompatContactsActivity implements
+ 
+     @Override
+     public boolean onKeyDown(int keyCode, KeyEvent event) {
++        // CALL (the green key) on the contact highlighted with the D-pad calls it (keypad
++        // phones); OK keeps opening the contact.
++        if (keyCode == KeyEvent.KEYCODE_CALL && event.getRepeatCount() == 0
++                && !mDrawerLayout.isDrawerOpen(GravityCompat.START)) {
++            final Uri contactUri = getSelectedContactUri();
++            if (contactUri != null) {
++                CallContactInteraction.start(this, contactUri);
++                return true;
++            }
++        }
++
+         // If the drawer is open, consume KEYCODE_BACK event only.
+         if (mDrawerLayout.isDrawerOpen(GravityCompat.START)) {
+             if (keyCode == KeyEvent.KEYCODE_BACK) {
+@@ -782,6 +795,22 @@ public class PeopleActivity extends AppCompatContactsActivity implements
+         return super.onKeyDown(keyCode, event);
+     }
+ 
++    /** The contact highlighted with the D-pad in the list of contacts, or null. */
++    private Uri getSelectedContactUri() {
++        if (mContactsListFragment == null || !mContactsListFragment.isAdded()
++                || mContactsListFragment.getAdapter() == null
++                || (mContactsListFragment.getActionBarAdapter() != null
++                        && mContactsListFragment.getActionBarAdapter().isSelectionMode())) {
++            return null;
++        }
++        final ListView list = mContactsListFragment.getListView();
++        if (list == null || !list.hasFocus()) {
++            return null;
++        }
++        final int position = list.getSelectedItemPosition() - list.getHeaderViewsCount();
++        return position < 0 ? null : mContactsListFragment.getAdapter().getContactUri(position);
++    }
++
+     @Override
+     public void onBackPressed() {
+         if (!isSafeToCommitTransactions()) {
+diff --git a/src/com/android/contacts/interactions/CallContactInteraction.java b/src/com/android/contacts/interactions/CallContactInteraction.java
+new file mode 100644
+index 0000000..49d1850
+--- /dev/null
++++ b/src/com/android/contacts/interactions/CallContactInteraction.java
+@@ -0,0 +1,135 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.contacts.interactions;
++
++import android.app.Activity;
++import android.app.AlertDialog;
++import android.content.ActivityNotFoundException;
++import android.content.DialogInterface;
++import android.content.Intent;
++import android.database.Cursor;
++import android.net.Uri;
++import android.os.AsyncTask;
++import android.provider.ContactsContract.CommonDataKinds.Phone;
++import android.provider.ContactsContract.Contacts;
++import android.telephony.PhoneNumberUtils;
++import android.text.TextUtils;
++import android.util.Log;
++
++import com.android.contacts.CallUtil;
++
++import java.lang.ref.WeakReference;
++import java.util.ArrayList;
++import java.util.HashSet;
++
++/**
++ * Calls a contact of a list with the CALL key (keypad phones): at once when it has one number or
++ * a default one, otherwise after a list of its numbers to pick from; a contact without a number
++ * is opened instead.
++ */
++public class CallContactInteraction extends AsyncTask<Void, Void, Void> {
++    private static final String TAG = "CallContactInteraction";
++
++    private static final String[] PROJECTION = new String[] {
++            Phone.NUMBER, Phone.TYPE, Phone.LABEL, Phone.IS_SUPER_PRIMARY, Phone.DISPLAY_NAME };
++
++    private final WeakReference<Activity> mActivity;
++    private final Uri mContactUri;
++    private final ArrayList<String> mNumbers = new ArrayList<>();
++    private final ArrayList<CharSequence> mItems = new ArrayList<>();
++    private String mDefaultNumber;
++    private String mName;
++
++    public static void start(Activity activity, Uri contactUri) {
++        new CallContactInteraction(activity, contactUri).execute();
++    }
++
++    private CallContactInteraction(Activity activity, Uri contactUri) {
++        mActivity = new WeakReference<>(activity);
++        mContactUri = contactUri;
++    }
++
++    @Override
++    protected Void doInBackground(Void... params) {
++        final Activity activity = mActivity.get();
++        if (activity == null) {
++            return null;
++        }
++        final Uri uri = Uri.withAppendedPath(mContactUri, Contacts.Entity.CONTENT_DIRECTORY);
++        final HashSet<String> seen = new HashSet<>();
++        try (Cursor cursor = activity.getContentResolver().query(uri, PROJECTION,
++                Contacts.Entity.MIMETYPE + "=?", new String[] { Phone.CONTENT_ITEM_TYPE },
++                null)) {
++            while (cursor != null && cursor.moveToNext()) {
++                final String number = cursor.getString(0);
++                if (TextUtils.isEmpty(number)) {
++                    continue;
++                }
++                mName = cursor.getString(4);
++                if (cursor.getInt(3) != 0) {
++                    mDefaultNumber = number;
++                }
++                // The same number in several raw contacts is offered once.
++                if (!seen.add(PhoneNumberUtils.normalizeNumber(number))) {
++                    continue;
++                }
++                mNumbers.add(number);
++                mItems.add(Phone.getTypeLabel(activity.getResources(), cursor.getInt(1),
++                        cursor.getString(2)) + ": " + number);
++            }
++        } catch (RuntimeException e) {
++            Log.w(TAG, "Cannot read the numbers of " + mContactUri, e);
++        }
++        return null;
++    }
++
++    @Override
++    protected void onPostExecute(Void result) {
++        final Activity activity = mActivity.get();
++        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
++            return;
++        }
++        if (mDefaultNumber != null || mNumbers.size() == 1) {
++            call(activity, mDefaultNumber != null ? mDefaultNumber : mNumbers.get(0));
++        } else if (mNumbers.isEmpty()) {
++            launch(activity, new Intent(Intent.ACTION_VIEW, mContactUri));
++        } else {
++            new AlertDialog.Builder(activity)
++                    .setTitle(mName)
++                    .setItems(mItems.toArray(new CharSequence[mItems.size()]),
++                            new DialogInterface.OnClickListener() {
++                                @Override
++                                public void onClick(DialogInterface dialog, int which) {
++                                    call(activity, mNumbers.get(which));
++                                }
++                            })
++                    .show();
++        }
++    }
++
++    private static void call(Activity activity, String number) {
++        launch(activity, CallUtil.getCallIntent(number));
++    }
++
++    private static void launch(Activity activity, Intent intent) {
++        try {
++            activity.startActivity(intent);
++        } catch (ActivityNotFoundException e) {
++            Log.w(TAG, "No activity for " + intent, e);
++        }
++    }
++}
+-- 
+2.39.5
+
