@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Tue, 29 Sep 2026 16:46:34 +0300
+Subject: [PATCH] SystemUI: notification list usable with a D-pad
+
+On a keypad phone without a touchscreen the arrows could not go through
+the notifications. All rows are laid out at the top of the list and
+placed with translations, which FocusFinder does not see: it moved
+between rows by their measured heights, and the rows that do not fit are
+hidden in the shelf, so the focus stopped at the last row on screen and
+the list never scrolled. Up from the quick settings could land on an
+action inside a row further down.
+
+Without a touchscreen, in the expanded shade:
+
+- down and up move to the next and the previous row (or the footer) in
+  list order and scroll it into view, out of the shelf;
+- up from the first row goes to the lowest quick settings tiles;
+- left and right stay within the row;
+- a row that takes the focus in another way is scrolled into view.
+
+The lock screen keeps its own key handling.
+---
+ .../stack/NotificationStackScrollLayout.java  | 130 ++++++++++++++++++
+ 1 file changed, 130 insertions(+)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/stack/NotificationStackScrollLayout.java b/packages/SystemUI/src/com/android/systemui/statusbar/stack/NotificationStackScrollLayout.java
+index 5727b9a03..ade5d5a1b 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/stack/NotificationStackScrollLayout.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/stack/NotificationStackScrollLayout.java
+@@ -3582,6 +3582,136 @@ public class NotificationStackScrollLayout extends ViewGroup
+         }
+     }
+ 
++    /**
++     * Keypad phones without a touch panel: the D-pad moves between the rows in list order and
++     * scrolls the focused row into view. All children are laid out at the top and placed with
++     * translations, which FocusFinder does not see, and rows that do not fit are hidden in the
++     * shelf, so the focus stopped at the last row on screen and the list never scrolled.
++     */
++    private boolean moveFocusBetweenRows() {
++        return getResources().getConfiguration().touchscreen == Configuration.TOUCHSCREEN_NOTOUCH
++                && isExpanded() && !onKeyguard() && !mQsExpanded;
++    }
++
++    @Override
++    public void requestChildFocus(View child, View focused) {
++        super.requestChildFocus(child, focused);
++        if (moveFocusBetweenRows() && mForcedScroll == null
++                && (child instanceof ExpandableNotificationRow || child == mFooterView)) {
++            scrollToShow((ExpandableView) child);
++        }
++    }
++
++    @Override
++    public View focusSearch(View focused, int direction) {
++        final View row = moveFocusBetweenRows() ? childContaining(focused) : null;
++        if (row != null && (direction == FOCUS_DOWN || direction == FOCUS_UP)) {
++            final View next = rowAfter(row, direction);
++            if (next != null) {
++                // A row in the shelf is hidden and cannot take the focus: scroll it out first.
++                scrollToShow((ExpandableView) next);
++                final ArrayList<View> focusables = new ArrayList<>();
++                next.addFocusables(focusables, direction);
++                return focusables.isEmpty() ? focused : focusables.get(0);
++            }
++            if (direction == FOCUS_DOWN) {
++                return focused;
++            }
++            // Up from the first row: into the quick settings above.
++            final View tile = lowestQsFocusable();
++            if (tile != null) {
++                return tile;
++            }
++        } else if (row != null && (direction == FOCUS_LEFT || direction == FOCUS_RIGHT)) {
++            // Sideways only within the row (e.g. the two footer buttons): for FocusFinder the
++            // other rows overlap this one, so it would jump into them.
++            final View result = super.focusSearch(focused, direction);
++            return result != null && childContaining(result) == row ? result : focused;
++        }
++        return super.focusSearch(focused, direction);
++    }
++
++    /** The child of this layout that contains the view, or null. */
++    private View childContaining(View view) {
++        View v = view;
++        while (v != null && v.getParent() != this) {
++            v = v.getParent() instanceof View ? (View) v.getParent() : null;
++        }
++        return v;
++    }
++
++    /** The next notification row (or the footer) in list order, null at the end. */
++    private View rowAfter(View row, int direction) {
++        final int step = direction == FOCUS_DOWN ? 1 : -1;
++        for (int i = indexOfChild(row) + step; i >= 0 && i < getChildCount(); i += step) {
++            final View child = getChildAt(i);
++            if (child.getVisibility() != View.GONE
++                    && (child instanceof ExpandableNotificationRow || child == mFooterView)) {
++                return child;
++            }
++        }
++        return null;
++    }
++
++    /** Scrolls so that the whole child is above the shelf and below the top of the stack. */
++    private void scrollToShow(ExpandableView child) {
++        final int top = getPositionInLinearLayout(child);
++        final int bottom = top + child.getIntrinsicHeight();
++        final int visibleHeight = mAmbientState.getInnerHeight()
++                - (mShelf != null ? mShelf.getIntrinsicHeight() : 0);
++        int target = mOwnScrollY;
++        if (top < target) {
++            target = top;
++        } else if (bottom - target > visibleHeight) {
++            target = bottom - visibleHeight;
++        }
++        target = Math.max(0, Math.min(target, getScrollRange()));
++        if (target != mOwnScrollY) {
++            mScroller.forceFinished(true);
++            setOwnScrollY(target);
++            // Place the rows now: the focus cannot move to a row that is still hidden.
++            updateChildren();
++        }
++    }
++
++    /** The leftmost focusable of the lowest row of the quick settings, not their containers. */
++    private View lowestQsFocusable() {
++        if (mQsContainer == null) {
++            return null;
++        }
++        final ArrayList<View> focusables = new ArrayList<>();
++        mQsContainer.addFocusables(focusables, FOCUS_UP);
++        final int[] location = new int[2];
++        View best = null;
++        int bestBottom = Integer.MIN_VALUE;
++        int bestLeft = Integer.MAX_VALUE;
++        for (View view : focusables) {
++            if (containsOtherFocusable(view, focusables)) {
++                continue;
++            }
++            view.getLocationOnScreen(location);
++            final int bottom = location[1] + view.getHeight();
++            if (bottom > bestBottom || (bottom == bestBottom && location[0] < bestLeft)) {
++                best = view;
++                bestBottom = bottom;
++                bestLeft = location[0];
++            }
++        }
++        return best;
++    }
++
++    private static boolean containsOtherFocusable(View view, ArrayList<View> focusables) {
++        for (View other : focusables) {
++            for (View v = other; v != null;
++                    v = v.getParent() instanceof View ? (View) v.getParent() : null) {
++                if (v != other && v == view) {
++                    return true;
++                }
++            }
++        }
++        return false;
++    }
++
+     public void requestDisallowLongPress() {
+         cancelLongPress();
+     }
