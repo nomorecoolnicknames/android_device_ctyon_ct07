@@ -146,8 +146,11 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/wifi/wifi.cfg:system/etc/firmware/wifi.cfg
 
 # Telephony: MTK HIDL rild and libril (vendor/mediatek/ril) with the stock
-# mtk-ril.so. Default network mode GSM/WCDMA: without IMS the modem does not
-# register for CS services on LTE, so calls need 3G/2G. LTE stays selectable.
+# mtk-ril.so. Default network mode LTE/WCDMA/GSM on SIM 1: in this mode the
+# modem also registers for CS services on LTE and calls fall back to 3G.
+# SIM 2 is GSM only in the modem (mtk-ril reports GSM for the second slot),
+# so GSM only there. Read on the first boot after a data wipe; an update
+# keeps the modes already stored.
 ENABLE_VENDOR_RIL_SERVICE := true
 PRODUCT_PACKAGES += \
     rild \
@@ -159,7 +162,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
     persist.gemini.sim_num=2 \
     ril.current.share_modem=2 \
     ro.mtk_enable_md1=1 \
-    ro.telephony.default_network=0,0 \
+    ro.telephony.default_network=9,1 \
     ro.logd.size.radio=256K
 
 # Shims for the stock blobs (see board/shims.mk)
