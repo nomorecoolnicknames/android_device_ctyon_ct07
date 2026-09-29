@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Tue, 29 Sep 2026 14:34:43 +0300
+Subject: [PATCH] Phone: show the Advanced row of the mobile network settings
+ at once
+
+AdvancedOptionsPreference set its icon and title in onBindView, so the
+row showed them only from its next bind on. Scrolling by touch rebinds
+the row; moving along the list with a D-pad does not, and on a phone
+without a touchscreen the row stayed blank: the only way to the network
+type and the other advanced settings looked like an empty line. Set the
+icon and the title in the constructor.
+---
+ src/com/android/phone/AdvancedOptionsPreference.java | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/src/com/android/phone/AdvancedOptionsPreference.java b/src/com/android/phone/AdvancedOptionsPreference.java
+index 1987395..a26adb4 100644
+--- a/src/com/android/phone/AdvancedOptionsPreference.java
++++ b/src/com/android/phone/AdvancedOptionsPreference.java
+@@ -28,14 +28,16 @@ import android.widget.TextView;
+ public class AdvancedOptionsPreference extends Preference {
+     public AdvancedOptionsPreference(Context context, AttributeSet attrs) {
+         super(context, attrs);
++        // Set before the first bind. Set in onBindView they only showed after the next bind of
++        // the row, which scrolling by touch causes and the D-pad does not: the row stayed blank.
++        setIcon(R.drawable.ic_expand_more);
++        setTitle(R.string.advanced_options_title);
+     }
+ 
+     @Override
+     protected void onBindView(View view) {
+         super.onBindView(view);
+ 
+-        setIcon(R.drawable.ic_expand_more);
+-        setTitle(R.string.advanced_options_title);
+         TextView summary = view.findViewById(android.R.id.summary);
+         summary.setMaxLines(1);
+     }
