@@ -31,3 +31,11 @@ ro.audio.legacy_hal_no_capture_position=1
 # handles of its own process; the hardware/interfaces patch makes
 # CameraSource record from YUV callbacks when this is set.
 ro.camera.legacy_hal1_yuv_recording=1
+
+# mtk-ril logs every AT command and answer (tag AT) and its own steps (tag
+# RIL) at DEBUG, among them dialled and calling numbers, SMS PDUs, USSD
+# text, ICCID, IMSI and IMEI. liblog drops lines below the tag's level
+# before they reach logd or pmsg. For RIL work, at runtime:
+#   setprop log.tag.AT D; setprop log.tag.RIL D
+log.tag.AT=I
+log.tag.RIL=I
