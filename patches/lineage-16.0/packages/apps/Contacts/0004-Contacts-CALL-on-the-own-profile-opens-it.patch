@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Tue, 29 Sep 2026 23:08:32 +0300
+Subject: [PATCH] Contacts: CALL on the own profile opens it
+
+The green CALL key on the own profile ("Me") at the top of the list
+called the own number. There is nothing to call there: open the
+profile, as OK does.
+---
+ .../contacts/activities/PeopleActivity.java    | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/src/com/android/contacts/activities/PeopleActivity.java b/src/com/android/contacts/activities/PeopleActivity.java
+index eda5df3..c9fada1 100644
+--- a/src/com/android/contacts/activities/PeopleActivity.java
++++ b/src/com/android/contacts/activities/PeopleActivity.java
+@@ -768,7 +768,14 @@ public class PeopleActivity extends AppCompatContactsActivity implements
+                 && !mDrawerLayout.isDrawerOpen(GravityCompat.START)) {
+             final Uri contactUri = getSelectedContactUri();
+             if (contactUri != null) {
+-                CallContactInteraction.start(this, contactUri);
++                if (isProfile(contactUri)) {
++                    // The own profile ("Me") has nothing to call: open it, as OK does.
++                    final ListView list = mContactsListFragment.getListView();
++                    list.performItemClick(list.getSelectedView(), list.getSelectedItemPosition(),
++                            list.getSelectedItemId());
++                } else {
++                    CallContactInteraction.start(this, contactUri);
++                }
+                 return true;
+             }
+         }
+@@ -811,6 +818,15 @@ public class PeopleActivity extends AppCompatContactsActivity implements
+         return position < 0 ? null : mContactsListFragment.getAdapter().getContactUri(position);
+     }
+ 
++    /** Whether the contact is the own profile ("Me"). */
++    private static boolean isProfile(Uri contactUri) {
++        try {
++            return ContactsContract.isProfileId(ContentUris.parseId(contactUri));
++        } catch (RuntimeException e) {
++            return false;
++        }
++    }
++
+     @Override
+     public void onBackPressed() {
+         if (!isSafeToCommitTransactions()) {
+-- 
+2.39.5
+
