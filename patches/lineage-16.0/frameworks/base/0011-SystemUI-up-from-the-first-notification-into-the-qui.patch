@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Tue, 29 Sep 2026 20:17:18 +0300
+Subject: [PATCH] SystemUI: up from the first notification into the quick tiles
+
+Up from the first notification row went to the lowest focusable of the
+whole quick settings, which is a tile of the expanded panel: hidden
+while the panel is collapsed, but still counted as visible, so the focus
+seemed to vanish. Take the tile from the quick tile row above the
+notifications when it is shown.
+---
+ .../stack/NotificationStackScrollLayout.java          | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/stack/NotificationStackScrollLayout.java b/packages/SystemUI/src/com/android/systemui/statusbar/stack/NotificationStackScrollLayout.java
+index ade5d5a1b..98edff0aa 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/stack/NotificationStackScrollLayout.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/stack/NotificationStackScrollLayout.java
+@@ -3674,13 +3674,20 @@ public class NotificationStackScrollLayout extends ViewGroup
+         }
+     }
+ 
+-    /** The leftmost focusable of the lowest row of the quick settings, not their containers. */
++    /**
++     * The leftmost focusable of the lowest row of the quick settings shown above the list, not
++     * their containers. The expanded quick settings panel is hidden but still counts as visible,
++     * so look in the quick tile row when there is one.
++     */
+     private View lowestQsFocusable() {
+         if (mQsContainer == null) {
+             return null;
+         }
++        final View quickTiles = mQsContainer.findViewById(R.id.quick_qs_panel);
++        final ViewGroup source = quickTiles instanceof ViewGroup && quickTiles.isShown()
++                ? (ViewGroup) quickTiles : mQsContainer;
+         final ArrayList<View> focusables = new ArrayList<>();
+-        mQsContainer.addFocusables(focusables, FOCUS_UP);
++        source.addFocusables(focusables, FOCUS_UP);
+         final int[] location = new int[2];
+         View best = null;
+         int bestBottom = Integer.MIN_VALUE;
