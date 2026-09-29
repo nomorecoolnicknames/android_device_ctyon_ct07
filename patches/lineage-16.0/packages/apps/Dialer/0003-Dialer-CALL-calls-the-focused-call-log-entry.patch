@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Tue, 29 Sep 2026 12:34:40 +0300
+Subject: [PATCH 3/4] Dialer: CALL calls the focused call log entry
+
+With the D-pad on a call log entry the only way to call it was to open
+the entry and move to its call action; the call button of the entry
+cannot take the focus. The CALL key now does what that button does. With
+nothing focused, or with the dialpad shown, CALL keeps dialling the typed
+number or recalling the last one.
+---
+ java/com/android/dialer/app/DialtactsActivity.java | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/java/com/android/dialer/app/DialtactsActivity.java b/java/com/android/dialer/app/DialtactsActivity.java
+index 04b5bef..9d98031 100644
+--- a/java/com/android/dialer/app/DialtactsActivity.java
++++ b/java/com/android/dialer/app/DialtactsActivity.java
+@@ -1385,6 +1385,16 @@ public class DialtactsActivity extends TransactionSafeActivity
+             || keyCode == KeyEvent.KEYCODE_POUND;
+     final View focus = getCurrentFocus();
+     final boolean otherTextField = focus instanceof EditText && focus.getId() != R.id.digits;
++    // CALL on a focused call log entry calls it, like the call button of the entry.
++    if (keyCode == KeyEvent.KEYCODE_CALL && !isDialpadShown && !stateSaved && focus != null) {
++      final View callButton = focus.findViewById(R.id.primary_action_button);
++      if (callButton != null && callButton.isShown()) {
++        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
++          callButton.performClick();
++        }
++        return true;
++      }
++    }
+     if (!otherTextField
+         && !stateSaved
+         && (dialKey || keyCode == KeyEvent.KEYCODE_CALL || keyCode == KeyEvent.KEYCODE_BACK)) {
+-- 
+2.39.5
+
