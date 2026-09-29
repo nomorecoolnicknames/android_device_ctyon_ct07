@@ -1673,6 +1673,12 @@ Return<void> RadioImpl::setPreferredNetworkType(int32_t serial, PreferredNetwork
 #if VDBG
     RLOGD("setPreferredNetworkType: serial %d", serial);
 #endif
+    /* mtk-ril.so turns LTE/CDMA/EvDo/GSM/WCDMA into RAT mode 14 (AT+ERAT=14). There is no
+     * CDMA on this phone, and in mode 14 the modem attaches for EPS only: no CS on LTE and no
+     * CS fallback for calls. LTE/GSM/WCDMA (RAT mode 6) gets a combined EPS/IMSI attach. */
+    if (nwType == PreferredNetworkType::LTE_CMDA_EVDO_GSM_WCDMA) {
+        nwType = PreferredNetworkType::LTE_GSM_WCDMA;
+    }
     dispatchInts(serial, mSlotId, RIL_REQUEST_SET_PREFERRED_NETWORK_TYPE, 1, nwType);
     return Void();
 }
