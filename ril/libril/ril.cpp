@@ -530,7 +530,9 @@ int isInitialAttachAPN(const char *requestedApn, const char * protocol,
 {
     char iaProperty[PROPERTY_VALUE_MAX * 2] = { 0 };
     getIaCache(iaProperty);
-    RLOGD("[RILData_GSM_IRAT]: isInitialAttachApn IaCache=%s", iaProperty);
+    /* The IA cache and apnParameter start with the SIM's ICCID: log only
+     * whether they are set and whether they match, never their content. */
+    RLOGD("[RILData_GSM_IRAT]: isInitialAttachApn IaCache %s", iaProperty[0] ? "set" : "empty");
     if (strlen(iaProperty) == 0) {
 	// No initial attach APN, return false.
 	return 0;
@@ -553,8 +555,8 @@ int isInitialAttachAPN(const char *requestedApn, const char * protocol,
 			authType, username, requestedApn);
     }
 
-    RLOGD("[RILData_GSM_IRAT]: isInitialAttachApn IaCache=%s, apnParameter=%s.", iaProperty,
-			apnParameter);
+    RLOGD("[RILData_GSM_IRAT]: isInitialAttachApn apn=%s, same as the IA cache: %d",
+			requestedApn, strcmp(apnParameter, iaProperty) == 0);
     if (strcmp(apnParameter, iaProperty) == 0 || strcmp(requestedApn, "ctnet") == 0) {
 	return 1;
     }
@@ -2015,14 +2017,14 @@ RIL_onRequestComplete(RIL_Token t, RIL_Errno s_e, void *s_response, size_t s_res
             /* The vendor owns `response`; keep a copy. */
 	    free(Device_ID[i].imei);
 	    Device_ID[i].imei = response ? strdup((const char *) response) : NULL;
-	    RLOGD("IMEI=%s", Device_ID[i].imei);
+	    RLOGD("IMEI %s", Device_ID[i].imei ? "cached" : "missing");
 	}
 	else if (pRI->pCI->requestNumber == RIL_REQUEST_GET_IMEISV) {
 	    int i = (int)socket_id;
 	    RLOGD("SOCKET_ID_IMEI_SV= %d", i);
             free(Device_ID[i].imeisv);
 	    Device_ID[i].imeisv = response ? strdup((const char *) response) : NULL;
-	    RLOGD("IMEISV=%s", Device_ID[i].imeisv);
+	    RLOGD("IMEISV %s", Device_ID[i].imeisv ? "cached" : "missing");
 	}
 	goto done;
     }
