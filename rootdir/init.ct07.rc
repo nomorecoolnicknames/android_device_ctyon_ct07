@@ -5,6 +5,10 @@
 # gadget). Pie's init.usb.rc no longer mounts functionfs for it.
 on early-init
     setprop sys.usb.configfs 0
+    # Only processes with CAP_SYSLOG (logd, dumpstate) read the kernel log.
+    # SELinux is permissive here, so without this any app could read it with
+    # syslog(2): MAC addresses, key presses on older kernels.
+    write /proc/sys/kernel/dmesg_restrict 1
 
 on init
     # zram swap for every memory cgroup. On 3.18 a memcg copies its
