@@ -32,7 +32,9 @@ BOARD_MKBOOTIMG_ARGS := \
     --ramdisk_offset $(BOARD_RAMDISK_OFFSET) \
     --tags_offset $(BOARD_KERNEL_TAGS_OFFSET) \
     --board 6121SO_P3
-BOARD_KERNEL_CMDLINE := bootopt=64S3,32N2,32N2 androidboot.selinux=permissive androidboot.hardware=mt6735 log_buf_len=1M
+# ramoops.pmsg_size=0: no room for the user space log in the RAM that
+# survives a reboot, so logcat (typed text, numbers) is not kept across it.
+BOARD_KERNEL_CMDLINE := bootopt=64S3,32N2,32N2 androidboot.selinux=permissive androidboot.hardware=mt6735 log_buf_len=1M ramoops.pmsg_size=0
 BOARD_KERNEL_IMAGE_NAME := zImage-dtb
 TARGET_KERNEL_ARCH := arm
 TARGET_KERNEL_HEADER_ARCH := arm
