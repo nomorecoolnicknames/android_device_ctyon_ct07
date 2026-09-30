@@ -34,7 +34,11 @@ BOARD_MKBOOTIMG_ARGS := \
     --board 6121SO_P3
 # ramoops.pmsg_size=0: no room for the user space log in the RAM that
 # survives a reboot, so logcat (typed text, numbers) is not kept across it.
-BOARD_KERNEL_CMDLINE := bootopt=64S3,32N2,32N2 androidboot.selinux=permissive androidboot.hardware=mt6735 log_buf_len=1M ramoops.pmsg_size=0
+# The stock LK passes only the first 99 characters of the boot image
+# cmdline (this line plus the buildvariant= the build appends) to the
+# kernel, so everything that matters has to fit in them. LK adds
+# androidboot.hardware=mt6735 itself.
+BOARD_KERNEL_CMDLINE := bootopt=64S3,32N2,32N2 androidboot.selinux=permissive log_buf_len=1M ramoops.pmsg_size=0
 BOARD_KERNEL_IMAGE_NAME := zImage-dtb
 TARGET_KERNEL_ARCH := arm
 TARGET_KERNEL_HEADER_ARCH := arm
