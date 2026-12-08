@@ -87,7 +87,12 @@
     </EncoderProfile>
 
     <EncoderProfile quality="high" fileFormat="mp4" duration="60">
-      <Video codec="h264" bitRate="1536000" width="352" height="288" frameRate="30" />
+      <Video codec="h264" bitRate="2000000" width="640" height="480" frameRate="30" />
+      <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+    </EncoderProfile>
+
+    <EncoderProfile quality="480p" fileFormat="mp4" duration="60">
+      <Video codec="h264" bitRate="2000000" width="640" height="480" frameRate="30" />
       <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
     </EncoderProfile>
 
@@ -148,7 +153,12 @@
     </EncoderProfile>
 
     <EncoderProfile quality="high" fileFormat="mp4" duration="60">
-      <Video codec="h264" bitRate="1536000" width="352" height="288" frameRate="30" />
+      <Video codec="h264" bitRate="2000000" width="640" height="480" frameRate="30" />
+      <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
+    </EncoderProfile>
+
+    <EncoderProfile quality="480p" fileFormat="mp4" duration="60">
+      <Video codec="h264" bitRate="2000000" width="640" height="480" frameRate="30" />
       <Audio codec="aac" bitRate="96000" sampleRate="44100" channels="1" />
     </EncoderProfile>
 
