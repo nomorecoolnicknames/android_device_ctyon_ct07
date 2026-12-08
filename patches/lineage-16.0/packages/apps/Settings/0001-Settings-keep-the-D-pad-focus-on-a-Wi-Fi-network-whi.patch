@@ -1,0 +1,162 @@
+From e4b2d42caa1c8624ebd780f70bc929b4a72b803e Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=D0=9F=20=28ctyonct07=29?= <noreply@t.me>
+Date: Tue, 8 Dec 2026 20:55:08 +0000
+Subject: [PATCH] Settings: keep the D-pad focus on a Wi-Fi network while the
+ list updates
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Keypad (no touch panel): the access point rows are bound anew on every scan
+and signal change, so the focus fell off the network row onto the action bar
+(on 8.1 onto the on/off switch, where OK turned Wi-Fi off). The list no longer
+animates changes on keypads, and the focus goes back to the network it was on,
+or the row at the same place. SettingsPreferenceFragment always uses generated
+ids on keypads, so rows are rebound in place.
+
+Written by П for the CT07 LineageOS 15.1 tree (t.me/ctyonct07/6129),
+ported to LineageOS 16.0: onStop() differs on Pie.
+
+Change-Id: I4b76480f656e98920e2cc74cfefa1b107a8b1dda
+---
+ .../settings/SettingsPreferenceFragment.java  |  6 +-
+ .../android/settings/wifi/WifiSettings.java   | 92 +++++++++++++++++++
+ 2 files changed, 97 insertions(+), 1 deletion(-)
+
+diff --git a/src/com/android/settings/SettingsPreferenceFragment.java b/src/com/android/settings/SettingsPreferenceFragment.java
+index beb7643..e1bef25 100644
+--- a/src/com/android/settings/SettingsPreferenceFragment.java
++++ b/src/com/android/settings/SettingsPreferenceFragment.java
+@@ -311,7 +311,11 @@ public abstract class SettingsPreferenceFragment extends InstrumentedPreferenceF
+     public void setPreferenceScreen(PreferenceScreen preferenceScreen) {
+         if (preferenceScreen != null && !preferenceScreen.isAttached()) {
+             // Without ids generated, the RecyclerView won't animate changes to the preferences.
+-            preferenceScreen.setShouldUseGeneratedIds(mAnimationAllowed);
++            // Keypad (no touch panel): always, else every update binds all rows anew and the
++            // focused row, and with it the D-pad focus, is lost.
++            preferenceScreen.setShouldUseGeneratedIds(mAnimationAllowed
++                    || getResources().getConfiguration().touchscreen
++                            == android.content.res.Configuration.TOUCHSCREEN_NOTOUCH);
+         }
+         super.setPreferenceScreen(preferenceScreen);
+         if (preferenceScreen != null) {
+diff --git a/src/com/android/settings/wifi/WifiSettings.java b/src/com/android/settings/wifi/WifiSettings.java
+index 7a7caf4..df1f28c 100644
+--- a/src/com/android/settings/wifi/WifiSettings.java
++++ b/src/com/android/settings/wifi/WifiSettings.java
+@@ -343,6 +343,11 @@ public class WifiSettings extends RestrictedSettingsFragment
+     @Override
+     public void onStart() {
+         super.onStart();
++        if (isKeypad()) {
++            // rows changed in place keep the focus (an animated change swaps the row view)
++            getListView().setItemAnimator(null);
++            getView().getViewTreeObserver().addOnGlobalFocusChangeListener(mKeypadFocusListener);
++        }
+ 
+         // On/off switch is hidden for Setup Wizard (returns null)
+         mWifiEnabler = createWifiEnabler();
+@@ -399,6 +404,9 @@ public class WifiSettings extends RestrictedSettingsFragment
+ 
+     @Override
+     public void onStop() {
++        if (getView() != null) {
++            getView().getViewTreeObserver().removeOnGlobalFocusChangeListener(mKeypadFocusListener);
++        }
+         getView().removeCallbacks(mUpdateAccessPointsRunnable);
+         getView().removeCallbacks(mHideProgressBarRunnable);
+         unregisterCaptivePortalNetworkCallback();
+@@ -785,6 +793,90 @@ public class WifiSettings extends RestrictedSettingsFragment
+                 false /* forSavedNetworks */, R.drawable.ic_wifi_signal_0, this);
+     }
+ 
++    // Keypad (no touch panel): the rows are bound anew on every scan and signal change, the
++    // focus fell back to the on/off switch and OK turned Wi-Fi off. The focus is kept on the
++    // network it was on (or the row at the same place).
++    private String mKeypadFocusKey;
++    private int mKeypadFocusPos = -1;
++
++    private boolean isKeypad() {
++        return getResources().getConfiguration().touchscreen
++                == android.content.res.Configuration.TOUCHSCREEN_NOTOUCH;
++    }
++
++    /** Whether the view is (still) a row of the list or inside one. */
++    private boolean isInList(View v) {
++        final View list = getListView();
++        while (v != null) {
++            if (v == list) return true;
++            v = v.getParent() instanceof View ? (View) v.getParent() : null;
++        }
++        return false;
++    }
++
++    /**
++     * Follows the focus: on a row it remembers which one; when the row it was on goes away
++     * (rebound by an update, not left with a key) it goes back to that network.
++     */
++    private final android.view.ViewTreeObserver.OnGlobalFocusChangeListener mKeypadFocusListener =
++            (oldFocus, newFocus) -> {
++                final android.support.v7.widget.RecyclerView list = getListView();
++                if (list == null || !(list.getAdapter()
++                        instanceof android.support.v7.preference.PreferenceGroupAdapter)) {
++                    return;
++                }
++                if (newFocus != null && isInList(newFocus)) {
++                    View row = newFocus;
++                    while (row.getParent() != list && row.getParent() instanceof View) {
++                        row = (View) row.getParent();
++                    }
++                    final int pos = list.getChildAdapterPosition(row);
++                    if (pos >= 0) {
++                        final Preference pref = ((android.support.v7.preference
++                                .PreferenceGroupAdapter) list.getAdapter()).getItem(pos);
++                        mKeypadFocusKey = pref != null ? pref.getKey() : null;
++                        mKeypadFocusPos = pos;
++                    }
++                    return;
++                }
++                // a row that went away leaves the focus nowhere (null) or outside the list
++                if ((oldFocus == null || !isInList(oldFocus)) && mKeypadFocusPos >= 0) {
++                    restoreKeypadFocus();
++                } else {
++                    // left the list with a key: nothing to come back to
++                    mKeypadFocusKey = null;
++                    mKeypadFocusPos = -1;
++                }
++            };
++
++    private void restoreKeypadFocus() {
++        if (mKeypadFocusPos < 0) return;
++        final String key = mKeypadFocusKey;
++        final int oldPos = mKeypadFocusPos;
++        final android.support.v7.widget.RecyclerView list = getListView();
++        // after the adapter has synced and the rows are laid out again
++        list.postDelayed(() -> {
++            if (getActivity() == null || !(list.getAdapter()
++                    instanceof android.support.v7.preference.PreferenceGroupAdapter)) {
++                return;
++            }
++            final android.support.v7.preference.PreferenceGroupAdapter adapter =
++                    (android.support.v7.preference.PreferenceGroupAdapter) list.getAdapter();
++            int pos = key != null ? adapter.getPreferenceAdapterPosition(key) : -1;
++            if (pos < 0) pos = Math.min(oldPos, adapter.getItemCount() - 1);
++            if (pos < 0) return;
++            final View now = list.getFocusedChild();
++            if (now != null && list.getChildAdapterPosition(now) == pos) return;
++            list.scrollToPosition(pos);
++            final int target = pos;
++            list.post(() -> {
++                final android.support.v7.widget.RecyclerView.ViewHolder holder =
++                        list.findViewHolderForAdapterPosition(target);
++                if (holder != null) holder.itemView.requestFocus();
++            });
++        }, 100);
++    }
++
+     @NonNull
+     private ConnectedAccessPointPreference createConnectedAccessPointPreference(
+             AccessPoint accessPoint) {
+-- 
+2.17.1
+
