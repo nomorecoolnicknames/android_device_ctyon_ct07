@@ -29,6 +29,13 @@ on init
     # fewer refaults.
     write /sys/block/mmcblk0/queue/scheduler deadline
     write /sys/block/mmcblk0/queue/read_ahead_kb 64
+    # With the screen off the MTK cpufreq driver pins the CPU at 1092 MHz
+    # ("to fix OGG Vorbis playback noise", stock MT6735 code) while anything
+    # keeps the phone awake: music, a download, a sync, USB. With 0 the
+    # governor keeps working, floored at 858 MHz. Screen-off OGG playback, 60 s
+    # each: 1092 MHz for 60 s and no underruns with 1; 858 MHz for 46 s and
+    # no underruns with 0.
+    write /proc/cpufreq/cpufreq_fix_freq_in_es 0
     mkdir /dev/usb-ffs 0770 shell shell
     mkdir /dev/usb-ffs/adb 0770 shell shell
     mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
