@@ -1,0 +1,117 @@
+From 190269ea26e605af7d42bbafd6a8bce96ae02672 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=D0=9F=20=28ctyonct07=29?= <noreply@t.me>
+Date: Tue, 8 Dec 2026 22:05:02 +0000
+Subject: [PATCH] SystemUI: quick settings pages and brightness slider usable
+ with a keypad
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+LEFT / RIGHT past the edge of a quick settings page lands on the tile of
+the same row at the near edge of the next page; the pager picked the
+first tile of the page. The focused brightness slider gets the blue
+focus frame, and one key press moves it by a fifth of its range: the
+backlight shows only about six levels, so the default 1/20 steps changed
+the screen only every few presses. Both only without a touchscreen.
+
+Ported from the LineageOS 15.1 SystemUI changes by П (ctyonct07).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I6ba6aca4b32f0a33ca6aac03cb1a6d9c2b36433e
+---
+ .../android/systemui/qs/PagedTileLayout.java  | 40 +++++++++++++++++++
+ .../systemui/settings/ToggleSliderView.java   | 22 ++++++++++
+ 2 files changed, 62 insertions(+)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/PagedTileLayout.java b/packages/SystemUI/src/com/android/systemui/qs/PagedTileLayout.java
+index 7955d3af..c0833d37 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/PagedTileLayout.java
++++ b/packages/SystemUI/src/com/android/systemui/qs/PagedTileLayout.java
+@@ -440,4 +440,44 @@ public class PagedTileLayout extends ViewPager implements QSTileLayout {
+     public interface PageListener {
+         void onPageChanged(boolean isFirst);
+     }
++
++    /**
++     * Keypad: LEFT / RIGHT past the edge of a page lands on the tile of the same row at the
++     * near edge of the next page (the pager would pick its first tile).
++     */
++    @Override
++    public boolean arrowScroll(int direction) {
++        View focused = findFocus();
++        int oldItem = getCurrentItem();
++        boolean handled = super.arrowScroll(direction);
++        if (getCurrentItem() == oldItem || focused == null
++                || getResources().getConfiguration().touchscreen
++                        != android.content.res.Configuration.TOUCHSCREEN_NOTOUCH) {
++            return handled;
++        }
++        View tile = focused;
++        TilePage oldPage = null;
++        while (tile != null && tile.getParent() instanceof View) {
++            if (tile.getParent() instanceof TilePage) {
++                oldPage = (TilePage) tile.getParent();
++                break;
++            }
++            tile = (View) tile.getParent();
++        }
++        int item = isLayoutRtl() ? mPages.size() - 1 - getCurrentItem() : getCurrentItem();
++        if (oldPage == null || item < 0 || item >= mPages.size()) return handled;
++        TilePage page = mPages.get(item);
++        int cols = Math.max(1, oldPage.mColumns);
++        int row = oldPage.indexOfChild(tile) / cols;
++        int col = direction == View.FOCUS_LEFT ? cols - 1 : 0;
++        int index = Math.min(page.getChildCount() - 1, row * cols + col);
++        if (direction == View.FOCUS_LEFT) {
++            // the last tile of that row that exists
++            while (index > row * cols && index >= page.getChildCount()) index--;
++        }
++        if (index >= 0 && index < page.getChildCount()) {
++            page.getChildAt(index).requestFocus();
++        }
++        return handled;
++    }
+ }
+diff --git a/packages/SystemUI/src/com/android/systemui/settings/ToggleSliderView.java b/packages/SystemUI/src/com/android/systemui/settings/ToggleSliderView.java
+index 90744a62..465c9d11 100644
+--- a/packages/SystemUI/src/com/android/systemui/settings/ToggleSliderView.java
++++ b/packages/SystemUI/src/com/android/systemui/settings/ToggleSliderView.java
+@@ -66,6 +66,22 @@ public class ToggleSliderView extends RelativeLayout implements ToggleSlider {
+ 
+         mSlider = findViewById(R.id.slider);
+         mSlider.setOnSeekBarChangeListener(mSeekListener);
++        if (context.getResources().getConfiguration().touchscreen
++                == android.content.res.Configuration.TOUCHSCREEN_NOTOUCH) {
++            // Keypad: the focused slider shows the blue frame of the other focused items.
++            float dp = context.getResources().getDisplayMetrics().density;
++            android.graphics.drawable.GradientDrawable on =
++                    new android.graphics.drawable.GradientDrawable();
++            on.setColor(0x331E6FD9);
++            on.setStroke(Math.round(2 * dp), 0xFF1E6FD9);
++            on.setCornerRadius(5 * dp);
++            android.graphics.drawable.StateListDrawable bg =
++                    new android.graphics.drawable.StateListDrawable();
++            bg.addState(new int[] {android.R.attr.state_focused}, on);
++            bg.addState(new int[0], new android.graphics.drawable.ColorDrawable(0));
++            mSlider.setBackground(bg);
++            mSlider.setDefaultFocusHighlightEnabled(false);
++        }
+ 
+         mLabel = findViewById(R.id.label);
+         mLabel.setText(a.getString(R.styleable.ToggleSliderView_text));
+@@ -119,6 +135,12 @@ public class ToggleSliderView extends RelativeLayout implements ToggleSlider {
+     @Override
+     public void setMax(int max) {
+         mSlider.setMax(max);
++        if (getResources().getConfiguration().touchscreen
++                == android.content.res.Configuration.TOUCHSCREEN_NOTOUCH) {
++            // Keypad: the backlight shows only about six levels; one key press is one of them
++            // (the default 1/20 steps changed the screen only every few presses).
++            mSlider.setKeyProgressIncrement(Math.max(1, (max + 4) / 5));
++        }
+         if (mMirror != null) {
+             mMirror.setMax(max);
+         }
+-- 
+2.17.1
+
