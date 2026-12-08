@@ -20,6 +20,13 @@ on init
     write /dev/memcg/system/memory.swappiness 100
     # No swap readahead: each extra page is a zram decompression.
     write /proc/sys/vm/page-cluster 0
+    mkdir /dev/usb-ffs 0770 shell shell
+    mkdir /dev/usb-ffs/adb 0770 shell shell
+    mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
+    write /sys/class/android_usb/android0/f_ffs/aliases adb
+
+# I/O and CPU tuning, once every driver has probed.
+on boot
     # eMMC: deadline instead of cfq (cfq idles 10 ms per queue waiting for
     # more I/O of the same process, which on flash only delays the next
     # reader) and a 64 KB read-ahead (half of the default: under memory
@@ -36,10 +43,6 @@ on init
     # each: 1092 MHz for 60 s and no underruns with 1; 858 MHz for 46 s and
     # no underruns with 0.
     write /proc/cpufreq/cpufreq_fix_freq_in_es 0
-    mkdir /dev/usb-ffs 0770 shell shell
-    mkdir /dev/usb-ffs/adb 0770 shell shell
-    mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
-    write /sys/class/android_usb/android0/f_ffs/aliases adb
 
 # adb as soon as /system is mounted.
 on post-fs
