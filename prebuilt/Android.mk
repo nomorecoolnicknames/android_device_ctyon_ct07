@@ -47,7 +47,9 @@ LOCAL_OVERRIDES_PACKAGES := \
     LockClock \
     PhotoTable \
     Profiles \
+    SecureElement \
     Terminal \
+    Traceur \
     Updater \
     WeatherProvider
 LOCAL_UNINSTALLABLE_MODULE := true
