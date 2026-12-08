@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  CT07 (keypad, no touch panel): the stock button, plus a blue frame while it has the focus.
+-->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+        android:color="?attr/colorControlHighlight">
+    <item android:drawable="@drawable/btn_default_mtrl_shape" />
+    <item>
+        <selector>
+            <item android:state_focused="true">
+                <inset android:insetLeft="@dimen/button_inset_horizontal_material"
+                       android:insetTop="@dimen/button_inset_vertical_material"
+                       android:insetRight="@dimen/button_inset_horizontal_material"
+                       android:insetBottom="@dimen/button_inset_vertical_material">
+                    <shape android:shape="rectangle">
+                        <corners android:radius="@dimen/control_corner_material" />
+                        <stroke android:width="3dp" android:color="#FF1E6FD9" />
+                    </shape>
+                </inset>
+            </item>
+            <item android:drawable="@color/transparent" />
+        </selector>
+    </item>
+</ripple>
