@@ -20,6 +20,15 @@ on init
     write /dev/memcg/system/memory.swappiness 100
     # No swap readahead: each extra page is a zram decompression.
     write /proc/sys/vm/page-cluster 0
+    # eMMC: deadline instead of cfq (cfq idles 10 ms per queue waiting for
+    # more I/O of the same process, which on flash only delays the next
+    # reader) and a 64 KB read-ahead (half of the default: under memory
+    # pressure the file cache is refaulted constantly, and a large read-ahead
+    # reads pages that are evicted again before use). R6 A/B, 12 apps in a
+    # cycle: 12-16 % shorter launches, iowait 13-25 % -> 8-10 %, about 40 %
+    # fewer refaults.
+    write /sys/block/mmcblk0/queue/scheduler deadline
+    write /sys/block/mmcblk0/queue/read_ahead_kb 64
     mkdir /dev/usb-ffs 0770 shell shell
     mkdir /dev/usb-ffs/adb 0770 shell shell
     mount functionfs adb /dev/usb-ffs/adb uid=2000,gid=2000
