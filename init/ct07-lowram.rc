@@ -2,5 +2,9 @@
 # the disk size.
 on property:sys.boot_completed=1
     write /sys/block/zram0/comp_algorithm lz4k
+    # One stream per core: with the default single stream every core that
+    # swaps waits for the one compressor (measured together with the deadline
+    # scheduler in init.ct07.rc).
+    write /sys/block/zram0/max_comp_streams 4
     swapon_all /fstab.mt6735
     write /proc/sys/vm/swappiness 100
