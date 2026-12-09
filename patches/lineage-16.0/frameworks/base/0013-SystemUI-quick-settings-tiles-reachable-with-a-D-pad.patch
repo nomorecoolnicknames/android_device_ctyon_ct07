@@ -1,0 +1,37 @@
+From 7ec4bf5a103eb13adc146f17e4d73f13ea31df19 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?=D0=9F=20=28ctyonct07=29?= <noreply@t.me>
+Date: Wed, 9 Dec 2026 01:55:59 +0000
+Subject: [PATCH 13/14] SystemUI: quick settings tiles reachable with a D-pad
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+TileLayout is focusable in touch mode, so a whole tile page took the
+D-pad focus and no tile inside it could be reached on a phone without a
+touch panel. Let the tiles take the focus first.
+
+Ported from the LineageOS 15.1 SystemUI changes by П (ctyonct07).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ie89b2937032f578b1eafa4b3d3775fc38bc4888f
+---
+ packages/SystemUI/src/com/android/systemui/qs/TileLayout.java | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/TileLayout.java b/packages/SystemUI/src/com/android/systemui/qs/TileLayout.java
+index 45d63e0c..7a8effbe 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/TileLayout.java
++++ b/packages/SystemUI/src/com/android/systemui/qs/TileLayout.java
+@@ -36,6 +36,9 @@ public class TileLayout extends ViewGroup implements QSTileLayout {
+     public TileLayout(Context context, AttributeSet attrs) {
+         super(context, attrs);
+         setFocusableInTouchMode(true);
++        // Focusable itself, the page took the D-pad focus as a whole and no tile could be
++        // reached (keypad phones without a touch panel): the tiles come first.
++        setDescendantFocusability(FOCUS_AFTER_DESCENDANTS);
+         updateResources();
+     }
+ 
+-- 
+2.17.1
+
