@@ -72,6 +72,9 @@ TARGET_RELEASETOOLS_EXTENSIONS := $(DEVICE_PATH)
 
 TARGET_SYSTEM_PROP := $(DEVICE_PATH)/system.prop
 
+# SELinux: labels for the MediaTek GPU nodes (mali0, /proc/ged)
+BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy
+
 # SELinux: the M-era MTK rules violate Pie neverallows; runtime is permissive.
 SELINUX_IGNORE_NEVERALLOWS := true
 
