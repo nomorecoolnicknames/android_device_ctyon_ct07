@@ -1,0 +1,38 @@
+From d484735e1cb7758dfe00fc45934a739e6f777df4 Mon Sep 17 00:00:00 2001
+From: ctyon-work <ctyon-work@localhost>
+Date: Wed, 9 Dec 2026 01:56:01 +0000
+Subject: [PATCH 14/14] SystemUI: the quick settings panel is no D-pad stop of
+ its own
+
+Pie's qs_panel.xml makes QSPanel focusable (for accessibility). Without a
+touch panel, DOWN from the header then focused the whole panel and went
+no further: neither the brightness slider nor a tile could be reached.
+Not focusable there; accessibility focus does not depend on it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I3fe2143e0ef62ee0cff3e59e90a1447f702dedb0
+---
+ packages/SystemUI/src/com/android/systemui/qs/QSPanel.java | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/QSPanel.java b/packages/SystemUI/src/com/android/systemui/qs/QSPanel.java
+index c531a2c2..82304324 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/QSPanel.java
++++ b/packages/SystemUI/src/com/android/systemui/qs/QSPanel.java
+@@ -104,6 +104,13 @@ public class QSPanel extends LinearLayout implements Tunable, Callback, Brightne
+         mContext = context;
+ 
+         setOrientation(VERTICAL);
++        if (context.getResources().getConfiguration().touchscreen
++                == android.content.res.Configuration.TOUCHSCREEN_NOTOUCH) {
++            // qs_panel.xml makes the panel focusable (for accessibility). Without a touch
++            // panel that made the whole panel the next D-pad stop under the header, and the
++            // focus never got into the brightness slider or the tiles.
++            setFocusable(false);
++        }
+ 
+         mBrightnessView = LayoutInflater.from(mContext).inflate(
+             R.layout.quick_settings_brightness_dialog, this, false);
+-- 
+2.17.1
+
