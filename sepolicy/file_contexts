@@ -1,3 +1,6 @@
 # Mali GPU: without a label it is plain "device", and every app, SurfaceFlinger
 # and the composer were denied (and audited) on each open and ioctl.
 /dev/mali[0-9]*         u:object_r:gpu_device:s0
+# Display manager and command queue: used by the composer and SurfaceFlinger.
+/dev/mtk_disp_mgr       u:object_r:graphics_device:s0
+/dev/mtk_cmdq           u:object_r:graphics_device:s0
