@@ -1,0 +1,2 @@
+# MediaTek GED (GPU frequency/fence helper), opened by every Mali user.
+genfscon proc /ged u:object_r:proc_ged:s0
