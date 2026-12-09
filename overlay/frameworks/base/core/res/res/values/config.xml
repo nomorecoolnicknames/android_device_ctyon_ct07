@@ -17,4 +17,10 @@
         <item>"bnep\\d"</item>
         <item>"bt-pan"</item>
     </string-array>
+
+    <!-- Memory reserve kept free above the low watermark. Android derives 900 kB
+         from the 240x320 screen; with that, app launches hit direct reclaim
+         (allocstall 23-94 per 24 launches). 4 MB lets kswapd start early:
+         allocstall 0-5, same launch times. -->
+    <integer name="config_extraFreeKbytesAbsolute">4096</integer>
 </resources>
