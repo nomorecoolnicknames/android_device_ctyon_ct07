@@ -4,15 +4,15 @@
 
 DEVICE_PATH := device/bird/ct07
 
-# Architecture: 32-bit userspace and a 32-bit kernel on Cortex-A53.
+# Architecture: 32-bit userspace on Cortex-A53, under a 64-bit (arm64) kernel.
 TARGET_ARCH := arm
 TARGET_ARCH_VARIANT := armv8-a
 TARGET_CPU_ABI := armeabi-v7a
 TARGET_CPU_ABI2 := armeabi
 TARGET_CPU_VARIANT := cortex-a53
 
-# The 32-bit kernel speaks the 32-bit binder ABI.
-TARGET_USES_64_BIT_BINDER := false
+# The arm64 kernel speaks only the 64-bit binder ABI, to 32-bit processes too.
+TARGET_USES_64_BIT_BINDER := true
 
 # Platform
 TARGET_BOARD_PLATFORM := mt6737t
@@ -31,6 +31,7 @@ BOARD_KERNEL_TAGS_OFFSET := 0x0e000000
 BOARD_MKBOOTIMG_ARGS := \
     --ramdisk_offset $(BOARD_RAMDISK_OFFSET) \
     --tags_offset $(BOARD_KERNEL_TAGS_OFFSET) \
+    --kernel_offset 0x00080000 \
     --board 6121SO_P3
 # ramoops.pmsg_size=0: no room for the user space log in the RAM that
 # survives a reboot, so logcat (typed text, numbers) is not kept across it.
@@ -38,12 +39,14 @@ BOARD_MKBOOTIMG_ARGS := \
 # cmdline (this line plus the buildvariant= the build appends) to the
 # kernel, so everything that matters has to fit in them. LK adds
 # androidboot.hardware=mt6735 itself.
-BOARD_KERNEL_CMDLINE := bootopt=64S3,32N2,32N2 androidboot.selinux=permissive log_buf_len=1M ramoops.pmsg_size=0
-BOARD_KERNEL_IMAGE_NAME := zImage-dtb
+# bootopt: the third field tells LK the kernel is 64-bit (64N2) and is
+# loaded at BASE + 0x80000.
+BOARD_KERNEL_CMDLINE := bootopt=64S3,32N2,64N2 androidboot.selinux=permissive log_buf_len=1M ramoops.pmsg_size=0
+BOARD_KERNEL_IMAGE_NAME := Image.gz-dtb
 TARGET_KERNEL_ARCH := arm
 TARGET_KERNEL_HEADER_ARCH := arm
 
-# Kernel: zImage with the appended CT07 DTB, built from
+# Kernel: arm64 Image.gz with the appended CT07 DTB (branch ct07-go-arm64), built from
 # https://github.com/nomorecoolnicknames/android_kernel_ctyon_ct07
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/kernel
 
