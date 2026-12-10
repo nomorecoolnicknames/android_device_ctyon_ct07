@@ -1,0 +1,6 @@
+# Magisk build (CT07_WITH_MAGISK=true): KeyMagisk, the keypad Magisk manager,
+# cannot ask for root itself (the root prompt is the original Magisk app's),
+# so it is allowed once here. INSERT OR IGNORE: a later "deny" in KeyMagisk
+# stays.
+on property:sys.boot_completed=1
+    exec_background - root root -- /system/bin/sh /system/etc/ct07-keymagisk-root.sh

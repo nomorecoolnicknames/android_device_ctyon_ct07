@@ -71,6 +71,9 @@ endif
 # after the build) gets KeyMagisk, the keypad Magisk manager.
 ifeq ($(CT07_WITH_MAGISK),true)
 PRODUCT_PACKAGES += KeyMagisk
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/init/ct07-keymagisk.rc:system/etc/init/ct07-keymagisk.rc \
+    $(LOCAL_PATH)/init/ct07-keymagisk-root.sh:system/etc/ct07-keymagisk-root.sh
 endif
 
 # Panel SPI clock: MSDCPLL in MHz, SCK = value / 16 (0 = stock 54.6 MHz SCK,
