@@ -54,4 +54,13 @@ for dir in $(cd "$PATCHES" && find . -name '*.patch' -printf '%h\n' | sort -u); 
     done
 done
 
+# Binary fixes to prebuilt blobs. vendor/ctyon/ct07 is extracted fresh and is
+# not a git project, so these run on every build; each one checks the sha256
+# of what it patches and leaves an already patched file alone.
+MALI="$ROOT/vendor/ctyon/ct07/proprietary/lib/egl/libGLES_mali.so"
+if [ -f "$MALI" ]; then
+    echo "== vendor/ctyon/ct07 proprietary/lib/egl/libGLES_mali.so"
+    python3 "$HERE/blobs/mali_zfix.py" "$MALI" "$MALI" || failed=1
+fi
+
 exit $failed
