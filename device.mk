@@ -54,6 +54,17 @@ PRODUCT_PACKAGES += CT07KeyMouse
 PRODUCT_PROPERTY_OVERRIDES += ro.bdfun.uinput_mouse=true
 endif
 
+# Key apps by karpfish2 (prebuilt/app/key): launcher, phone, SMS, contacts,
+# clock, calendar, calculator, music, gallery, files, recorder, browser,
+# torch, games, camera, photo editor and the KeyGram Telegram client.
+# CT07_WITH_KEY_APPS=false leaves them out.
+ifneq ($(CT07_WITH_KEY_APPS),false)
+PRODUCT_PACKAGES += \
+    KeyLauncher KeyPhone KeySMS KeyContacts KeyClock KeyCalendar KeyCalc \
+    KeyMusic KeyGallery KeyFiles KeyRecorder KeyBrowser KeyTorch KeyGames \
+    KeyCamera KeyPhoto KeyGram
+endif
+
 # Base apps this phone does not ship (prebuilt/Android.mk)
 PRODUCT_PACKAGES += RemovePackages
 
