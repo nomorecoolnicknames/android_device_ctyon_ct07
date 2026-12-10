@@ -112,5 +112,6 @@ service ril-daemon-mtk /vendor/bin/hw/rild
 
 # Panel SPI clock (drivers/misc/mediatek/lcm/ct07_lcm_spi.c): MSDCPLL is
 # retuned and the SPI clock moved onto msdcpll_d8.
-on property:sys.boot_completed=1 && property:persist.ct07.spi_pll_mhz=*
+# Applied as soon as the property is loaded, so the boot animation gets it too.
+on property:persist.ct07.spi_pll_mhz=*
     write /sys/module/ct07_lcm_spi/parameters/spi_pll_mhz ${persist.ct07.spi_pll_mhz}

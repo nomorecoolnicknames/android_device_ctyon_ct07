@@ -77,8 +77,9 @@ PRODUCT_COPY_FILES += \
 endif
 
 # Panel SPI clock: MSDCPLL in MHz, SCK = value / 16 (0 = stock 54.6 MHz SCK,
-# ~41 fps full frame). 1200 = 75 MHz SCK, ~56 fps. setprop to change.
-PRODUCT_PROPERTY_OVERRIDES += persist.ct07.spi_pll_mhz=1200
+# ~41 fps full frame). 1300 = 81.25 MHz SCK, 60 fps full frame, matching the
+# 60 Hz vsync of the kernel. setprop to change.
+PRODUCT_PROPERTY_OVERRIDES += persist.ct07.spi_pll_mhz=1300
 
 # Base apps this phone does not ship (prebuilt/Android.mk)
 PRODUCT_PACKAGES += RemovePackages
