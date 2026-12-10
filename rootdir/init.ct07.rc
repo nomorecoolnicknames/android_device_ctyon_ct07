@@ -110,8 +110,6 @@ service ril-daemon-mtk /vendor/bin/hw/rild
     disabled
     oneshot
 
-# Panel SPI clock (drivers/misc/mediatek/lcm/ct07_lcm_spi.c): MSDCPLL is
-# retuned and the SPI clock moved onto msdcpll_d8.
-# Applied as soon as the property is loaded, so the boot animation gets it too.
+# Panel SPI clock, see ct07_lcm_spi.c
 on property:persist.ct07.spi_pll_mhz=*
     write /sys/module/ct07_lcm_spi/parameters/spi_pll_mhz ${persist.ct07.spi_pll_mhz}

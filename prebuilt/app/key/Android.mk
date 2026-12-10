@@ -1,19 +1,9 @@
 LOCAL_PATH := $(call my-dir)
 
-# NotPipe (https://github.com/gohoski/notPipe, 0.3.0): keypad YouTube client
-# over Invidious/Piped instances; KeyMagisk goes in only with
-# CT07_WITH_MAGISK=true (it needs the Magisk boot).
+# Key apps: https://github.com/karpfish2/ct07 (apk/, 08.12.2026)
+# NotPipe 0.3.0: https://github.com/gohoski/notPipe
 #
-# Key apps by karpfish2 (https://github.com/karpfish2/ct07, APKs from apk/ of
-# commit "KeyPhoto: добавить фоторедактор и APK в общий набор", 08.12.2026):
-# keypad apps made for the CT07 screen, also shipped in his LineageOS 14.1.
-#
-# The APKs are installed byte for byte (LOCAL_REPLACE_PREBUILT_APK_INSTALLED):
-# they carry v2 signatures, and the usual zipalign and .so uncompress step for
-# PRESIGNED APKs would break them. Kept with their own key, so the author's
-# updates install over them. They go to /system/app, not priv-app: the one
-# privileged permission they ask for (WRITE_SECURE_SETTINGS) only matters on
-# the stock firmware (its mouse_support_list).
+# Installed byte for byte: they are v2-signed, and zipalign would break that.
 
 ct07_key_apps := \
     KeyLauncher KeyPhone KeySMS KeyContacts KeyClock KeyCalendar KeyCalc \
@@ -71,10 +61,7 @@ LOCAL_PREBUILT_JNI_LIBS := \
     KeyVPN-lib/libqr.so
 include $(BUILD_PREBUILT)
 
-# The stock apps the Key apps replace: browser, calendar, clock, calculator,
-# music, gallery, contacts, camera, recorder and the MonoLaunch home screen,
-# plus the launchers MonoLaunch kept out (KeyLauncher is the home screen).
-# Dialer and Messaging stay: the in-call screen and the default SMS app.
+# Stock apps the Key apps replace. Dialer and Messaging stay.
 include $(CLEAR_VARS)
 LOCAL_MODULE := RemoveStockApps
 LOCAL_MODULE_CLASS := APPS

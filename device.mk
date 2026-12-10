@@ -44,9 +44,7 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/keylayout/mtk-kpd.kl:system/usr/keylayout/mtk-kpd.kl
 
-# Keypad apps: Traditional T9 (input method), MonoLaunch (home, only without
-# the Key apps) and the key mouse (D-pad pointer, CT07_WITH_KEYMOUSE=false
-# leaves it out).
+# Keypad: TT9 input method, MonoLaunch (only without Key apps), key mouse
 PRODUCT_PACKAGES += TraditionalT9
 ifeq ($(CT07_WITH_KEY_APPS),false)
 PRODUCT_PACKAGES += MonoLaunch
@@ -56,19 +54,14 @@ PRODUCT_PACKAGES += CT07KeyMouse
 PRODUCT_PROPERTY_OVERRIDES += ro.bdfun.uinput_mouse=true
 endif
 
-# Key apps by karpfish2 (prebuilt/app/key): launcher, phone, SMS, contacts,
-# clock, calendar, calculator, music, gallery, files, recorder, browser,
-# torch, games, camera, photo editor, the KeyGram Telegram client and the
-# KeyVPN client, plus NotPipe (YouTube). They replace the stock apps of the
-# same kind (RemoveStockApps). CT07_WITH_KEY_APPS=false leaves them out.
+# Key apps (prebuilt/app/key), replacing the stock ones
 ifneq ($(CT07_WITH_KEY_APPS),false)
 PRODUCT_PACKAGES += \
     KeyLauncher KeyPhone KeySMS KeyContacts KeyClock KeyCalendar KeyCalc \
     KeyMusic KeyGallery KeyFiles KeyRecorder KeyBrowser KeyTorch KeyGames \
     KeyCamera KeyPhoto KeyGram KeyVPN NotPipe RemoveStockApps
 endif
-# CT07_WITH_MAGISK=true: the Magisk build (Magisk 30.7 in boot is patched in
-# after the build) gets KeyMagisk, the keypad Magisk manager.
+# Magisk build: boot is patched with Magisk after the build
 ifeq ($(CT07_WITH_MAGISK),true)
 PRODUCT_PACKAGES += KeyMagisk
 PRODUCT_COPY_FILES += \
@@ -76,9 +69,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/init/ct07-keymagisk-root.sh:system/etc/ct07-keymagisk-root.sh
 endif
 
-# Panel SPI clock: MSDCPLL in MHz, SCK = value / 16 (0 = stock 54.6 MHz SCK,
-# ~41 fps full frame). 1300 = 81.25 MHz SCK, 60 fps full frame, matching the
-# 60 Hz vsync of the kernel. setprop to change.
+# Panel SPI clock in MHz, SCK = value / 16; 1300 = 60 fps, 0 = stock
 PRODUCT_PROPERTY_OVERRIDES += persist.ct07.spi_pll_mhz=1300
 
 # Base apps this phone does not ship (prebuilt/Android.mk)
