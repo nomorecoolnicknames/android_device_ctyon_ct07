@@ -56,3 +56,5 @@ LOCAL_UNINSTALLABLE_MODULE := true
 LOCAL_CERTIFICATE := PRESIGNED
 LOCAL_SRC_FILES := /dev/null
 include $(BUILD_PREBUILT)
+
+include $(LOCAL_PATH)/app/key/Android.mk
