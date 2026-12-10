@@ -81,6 +81,9 @@
     <exception package="io.github.keytorch">
         <permission name="android.permission.CAMERA" fixed="false" />
     </exception>
+    <exception package="io.github.keyvpn">
+        <permission name="android.permission.CAMERA" fixed="false" />
+    </exception>
     <exception package="io.github.keycamera">
         <permission name="android.permission.CAMERA" fixed="false" />
         <permission name="android.permission.RECORD_AUDIO" fixed="false" />

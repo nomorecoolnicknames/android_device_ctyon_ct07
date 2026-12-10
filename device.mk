@@ -44,11 +44,13 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/keylayout/mtk-kpd.kl:system/usr/keylayout/mtk-kpd.kl
 
-# Keypad apps: MonoLaunch (home), Traditional T9 (input method) and the key
-# mouse (D-pad pointer, CT07_WITH_KEYMOUSE=false leaves it out).
-PRODUCT_PACKAGES += \
-    MonoLaunch \
-    TraditionalT9
+# Keypad apps: Traditional T9 (input method), MonoLaunch (home, only without
+# the Key apps) and the key mouse (D-pad pointer, CT07_WITH_KEYMOUSE=false
+# leaves it out).
+PRODUCT_PACKAGES += TraditionalT9
+ifeq ($(CT07_WITH_KEY_APPS),false)
+PRODUCT_PACKAGES += MonoLaunch
+endif
 ifneq ($(CT07_WITH_KEYMOUSE),false)
 PRODUCT_PACKAGES += CT07KeyMouse
 PRODUCT_PROPERTY_OVERRIDES += ro.bdfun.uinput_mouse=true
@@ -56,14 +58,24 @@ endif
 
 # Key apps by karpfish2 (prebuilt/app/key): launcher, phone, SMS, contacts,
 # clock, calendar, calculator, music, gallery, files, recorder, browser,
-# torch, games, camera, photo editor and the KeyGram Telegram client.
-# CT07_WITH_KEY_APPS=false leaves them out.
+# torch, games, camera, photo editor, the KeyGram Telegram client and the
+# KeyVPN client, plus NotPipe (YouTube). They replace the stock apps of the
+# same kind (RemoveStockApps). CT07_WITH_KEY_APPS=false leaves them out.
 ifneq ($(CT07_WITH_KEY_APPS),false)
 PRODUCT_PACKAGES += \
     KeyLauncher KeyPhone KeySMS KeyContacts KeyClock KeyCalendar KeyCalc \
     KeyMusic KeyGallery KeyFiles KeyRecorder KeyBrowser KeyTorch KeyGames \
-    KeyCamera KeyPhoto KeyGram
+    KeyCamera KeyPhoto KeyGram KeyVPN NotPipe RemoveStockApps
 endif
+# CT07_WITH_MAGISK=true: the Magisk build (Magisk 30.7 in boot is patched in
+# after the build) gets KeyMagisk, the keypad Magisk manager.
+ifeq ($(CT07_WITH_MAGISK),true)
+PRODUCT_PACKAGES += KeyMagisk
+endif
+
+# Panel SPI clock: MSDCPLL in MHz, SCK = value / 16 (0 = stock 54.6 MHz SCK,
+# ~41 fps full frame). 1200 = 75 MHz SCK, ~56 fps. setprop to change.
+PRODUCT_PROPERTY_OVERRIDES += persist.ct07.spi_pll_mhz=1200
 
 # Base apps this phone does not ship (prebuilt/Android.mk)
 PRODUCT_PACKAGES += RemovePackages
