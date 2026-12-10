@@ -72,7 +72,8 @@ LOCAL_PREBUILT_JNI_LIBS := \
 include $(BUILD_PREBUILT)
 
 # The stock apps the Key apps replace: browser, calendar, clock, calculator,
-# music, gallery, contacts, camera, recorder and the MonoLaunch home screen.
+# music, gallery, contacts, camera, recorder and the MonoLaunch home screen,
+# plus the launchers MonoLaunch kept out (KeyLauncher is the home screen).
 # Dialer and Messaging stay: the in-call screen and the default SMS app.
 include $(CLEAR_VARS)
 LOCAL_MODULE := RemoveStockApps
@@ -80,7 +81,8 @@ LOCAL_MODULE_CLASS := APPS
 LOCAL_MODULE_TAGS := optional
 LOCAL_OVERRIDES_PACKAGES := \
     Jelly Calendar DeskClock ExactCalculator Eleven Gallery2 Contacts Snap \
-    Recorder MonoLaunch
+    Recorder MonoLaunch \
+    Home Launcher2 Launcher3 Launcher3QuickStep Trebuchet TrebuchetQuickStep
 LOCAL_UNINSTALLABLE_MODULE := true
 LOCAL_CERTIFICATE := PRESIGNED
 LOCAL_SRC_FILES := /dev/null
