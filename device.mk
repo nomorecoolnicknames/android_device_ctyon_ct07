@@ -77,6 +77,11 @@ PRODUCT_PACKAGES += RemovePackages
 
 DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
 
+# lmkd: under critical pressure kill only adj > 100, so the foreground app
+# and visible/perceptible services (VPN, music) survive; the kernel OOM
+# killer is the last resort.
+PRODUCT_PROPERTY_OVERRIDES += ro.lmk.critical=101
+
 # Memory: zram swap after boot
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/init/ct07-lowram.rc:system/etc/init/ct07-lowram.rc
