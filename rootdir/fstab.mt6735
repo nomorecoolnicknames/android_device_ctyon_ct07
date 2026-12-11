@@ -35,5 +35,5 @@
 /dev/block/mmcblk0p15 /tee1 emmc defaults defaults
 /dev/block/mmcblk0p16 /tee2 emmc defaults defaults
 
-# 256 MB zram swap, enabled after boot by ct07-lowram.rc
-/dev/block/zram0                                            none        swap    defaults    zramsize=268435456
+# 384 MB zram swap, enabled after boot by ct07-lowram.rc
+/dev/block/zram0                                            none        swap    defaults    zramsize=402653184
