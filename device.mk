@@ -107,7 +107,7 @@ PRODUCT_PACKAGES += \
     android.hardware.audio@2.0-service.mtk \
     android.hardware.audio.effect@6.0-impl \
     android.hardware.bluetooth@1.0-impl \
-    android.hardware.bluetooth@1.0-service.mtk \
+    android.hardware.bluetooth@1.0-service \
     android.hardware.camera.provider@2.4-impl \
     android.hardware.camera.provider@2.4-service \
     android.hardware.light@2.0-impl \

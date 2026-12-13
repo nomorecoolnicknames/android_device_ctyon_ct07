@@ -1,0 +1,11 @@
+--- a/Android.mk
++++ b/Android.mk
+@@ -16,7 +16,7 @@
+ 
+ MTK_VENDOR_PATH := $(call my-dir)
+ 
+-ifneq ($(filter k5fpr m2note,$(TARGET_DEVICE)),)
++ifneq ($(filter k5fpr m2note ct07,$(TARGET_DEVICE)),)
+ 
+ include $(call all-makefiles-under,$(MTK_VENDOR_PATH))
+ 
