@@ -1,0 +1,268 @@
+From 1364b26bb8d28e82de09f76db773db074e86f7f9 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Tue, 29 Sep 2026 19:22:12 +0300
+Subject: [PATCH 4/4] Dialer: CALL calls the highlighted contact
+
+The green CALL key on an item highlighted with the D-pad in a list of
+the dialer did nothing useful. It now calls:
+
+- a contact of the contacts tab: at its default or only number, or
+  after the number picker when it has several; OK keeps opening the
+  contact;
+- a speed dial tile and a search result that places a voice call: as a
+  click on them does.
+
+With the dialpad shown, CALL keeps dialling the typed number.
+
+On 18.1 the search is NewSearchFragment (a RecyclerView), so the row is
+taken from the view holder: contact, nearby place and directory rows,
+and the "Call <number>" action. The contacts tab also lists contacts
+without a number; MainActivity.interactionError() no longer throws for
+CONTACT_NOT_FOUND and CONTACT_HAS_NO_NUMBER, CALL on such a contact does
+nothing.
+---
+ .../contactsfragment/ContactViewHolder.java   |  6 +-
+ .../contactsfragment/ContactsFragment.java    | 17 ++++++
+ .../dialer/main/impl/MainActivity.java        |  5 ++
+ .../main/impl/MainSearchController.java       |  9 +++
+ .../dialer/main/impl/OldMainActivityPeer.java | 55 +++++++++++++++++++
+ .../list/NewSearchFragment.java               | 26 +++++++++
+ 6 files changed, 117 insertions(+), 1 deletion(-)
+
+diff --git a/java/com/android/dialer/contactsfragment/ContactViewHolder.java b/java/com/android/dialer/contactsfragment/ContactViewHolder.java
+index e188332..0893cc2 100644
+--- a/java/com/android/dialer/contactsfragment/ContactViewHolder.java
++++ b/java/com/android/dialer/contactsfragment/ContactViewHolder.java
+@@ -33,6 +33,7 @@ import com.android.dialer.widget.BidiTextView;
+ /** View holder for a contact. */
+ final class ContactViewHolder extends RecyclerView.ViewHolder implements OnClickListener {
+ 
++  private final View clickTarget;
+   private final TextView header;
+   private final BidiTextView name;
+   private final QuickContactBadge photo;
+@@ -47,7 +48,8 @@ final class ContactViewHolder extends RecyclerView.ViewHolder implements OnClick
+     super(itemView);
+     this.onContactSelectedListener = Assert.isNotNull(onContactSelectedListener);
+     context = itemView.getContext();
+-    itemView.findViewById(R.id.click_target).setOnClickListener(this);
++    clickTarget = itemView.findViewById(R.id.click_target);
++    clickTarget.setOnClickListener(this);
+     header = itemView.findViewById(R.id.header);
+     name = itemView.findViewById(R.id.contact_name);
+     photo = itemView.findViewById(R.id.photo);
+@@ -66,6 +68,8 @@ final class ContactViewHolder extends RecyclerView.ViewHolder implements OnClick
+     Assert.checkArgument(!TextUtils.isEmpty(displayName));
+     this.contactUri = contactUri;
+     this.contactId = contactId;
++    // For the CALL key on the focused row, see ContactsFragment#getContactUri(View).
++    clickTarget.setTag(R.id.click_target, contactUri);
+     this.headerText = headerText;
+ 
+     name.setText(displayName);
+diff --git a/java/com/android/dialer/contactsfragment/ContactsFragment.java b/java/com/android/dialer/contactsfragment/ContactsFragment.java
+index f40abec..430f0b6 100644
+--- a/java/com/android/dialer/contactsfragment/ContactsFragment.java
++++ b/java/com/android/dialer/contactsfragment/ContactsFragment.java
+@@ -374,6 +374,23 @@ public class ContactsFragment extends Fragment
+     void onContactsListScrolled(boolean isDragging);
+   }
+ 
++  /**
++   * The contact of the row of the list that contains the view (for example the view focused with
++   * the D-pad), or null if the view is not in a contact row.
++   */
++  @Nullable
++  public static Uri getContactUri(@Nullable View view) {
++    for (View v = view;
++        v != null;
++        v = v.getParent() instanceof View ? (View) v.getParent() : null) {
++      Object tag = v.getTag(R.id.click_target);
++      if (tag instanceof Uri) {
++        return (Uri) tag;
++      }
++    }
++    return null;
++  }
++
+   /** Listener to notify parents when a contact is selected. */
+   public interface OnContactSelectedListener {
+ 
+diff --git a/java/com/android/dialer/main/impl/MainActivity.java b/java/com/android/dialer/main/impl/MainActivity.java
+index b26d240..3eea1ae 100644
+--- a/java/com/android/dialer/main/impl/MainActivity.java
++++ b/java/com/android/dialer/main/impl/MainActivity.java
+@@ -168,6 +168,11 @@ public class MainActivity extends TransactionSafeActivity
+         return;
+       case InteractionErrorCode.CONTACT_NOT_FOUND:
+       case InteractionErrorCode.CONTACT_HAS_NO_NUMBER:
++        // The contacts tab also lists contacts without a number, and the CALL key of a keypad
++        // phone starts an interaction for them (OldMainActivityPeer#callHighlighted): nothing
++        // to call.
++        LogUtil.i("MainActivity.interactionError", "no number: %d", interactionErrorCode);
++        return;
+       case InteractionErrorCode.OTHER_ERROR:
+       default:
+         // All other error codes are unexpected. For example, it should be impossible to start an
+diff --git a/java/com/android/dialer/main/impl/MainSearchController.java b/java/com/android/dialer/main/impl/MainSearchController.java
+index 8c252e9..421e258 100644
+--- a/java/com/android/dialer/main/impl/MainSearchController.java
++++ b/java/com/android/dialer/main/impl/MainSearchController.java
+@@ -405,6 +405,15 @@ public class MainSearchController implements SearchBarListener {
+     return isDialpadVisible() && dialpadFragment.onHardwareKey(keyCode, event);
+   }
+ 
++  /**
++   * The row of the search results that contains the view, if the search is shown and a click on
++   * that row places a voice call; otherwise null. See {@link NewSearchFragment#getVoiceCallRow}.
++   */
++  @Nullable
++  public View getVoiceCallSearchRow(View view) {
++    return isSearchVisible() ? searchFragment.getVoiceCallRow(view) : null;
++  }
++
+   private boolean isSearchVisible() {
+     return searchFragment != null && searchFragment.isAdded() && !searchFragment.isHidden();
+   }
+diff --git a/java/com/android/dialer/main/impl/OldMainActivityPeer.java b/java/com/android/dialer/main/impl/OldMainActivityPeer.java
+index 19f498c..d5ff9dd 100644
+--- a/java/com/android/dialer/main/impl/OldMainActivityPeer.java
++++ b/java/com/android/dialer/main/impl/OldMainActivityPeer.java
+@@ -53,6 +53,8 @@ import android.view.DragEvent;
+ import android.view.KeyEvent;
+ import android.view.View;
+ import android.view.ViewGroup;
++import android.widget.AbsListView;
++import android.widget.AdapterView;
+ import android.widget.EditText;
+ import android.widget.ImageView;
+ import android.widget.TextView;
+@@ -70,9 +72,11 @@ import com.android.dialer.app.list.OldSpeedDialFragment;
+ import com.android.dialer.app.list.OnDragDropListener;
+ import com.android.dialer.app.list.OnListFragmentScrolledListener;
+ import com.android.dialer.app.list.PhoneFavoriteSquareTileView;
++import com.android.dialer.app.list.PhoneFavoriteTileView;
+ import com.android.dialer.app.list.RemoveView;
+ import com.android.dialer.callcomposer.CallComposerActivity;
+ import com.android.dialer.calldetails.OldCallDetailsActivity;
++import com.android.dialer.callintent.CallInitiationType;
+ import com.android.dialer.callintent.CallIntentBuilder;
+ import com.android.dialer.callintent.CallSpecificAppData;
+ import com.android.dialer.calllog.CallLogComponent;
+@@ -686,6 +690,12 @@ public class OldMainActivityPeer implements MainActivityPeer, FragmentUtilListen
+         && callFocusedCallLogEntry(focus, event)) {
+       return true;
+     }
++    if (keyCode == KeyEvent.KEYCODE_CALL
++        && !searchController.isDialpadVisible()
++        && focus != null
++        && callHighlighted(focus, event)) {
++      return true;
++    }
+     if (focus instanceof EditText && focus.getId() != R.id.digits) {
+       return false;
+     }
+@@ -700,6 +710,51 @@ public class OldMainActivityPeer implements MainActivityPeer, FragmentUtilListen
+     return searchController.onHardwareKey(keyCode, event);
+   }
+ 
++  /**
++   * CALL on the item highlighted with the D-pad in a list (keypad phones). A contact of the
++   * contacts tab is called at its default or only number, the number picker opening when it has
++   * several; OK keeps opening the contact. A search result that places a voice call and a speed
++   * dial tile are called as a click on them calls them.
++   *
++   * @return whether the key was taken
++   */
++  private boolean callHighlighted(View focus, KeyEvent event) {
++    final boolean act =
++        event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0;
++    final Uri contactUri = ContactsFragment.getContactUri(focus);
++    if (contactUri != null) {
++      if (act) {
++        onPhoneNumberPickerActionListener.onPickDataUri(
++            contactUri,
++            false /* isVideoCall */,
++            CallSpecificAppData.newBuilder()
++                .setAllowAssistedDialing(true)
++                .setCallInitiationType(CallInitiationType.Type.UNKNOWN_INITIATION)
++                .build());
++      }
++      return true;
++    }
++    final View searchRow = searchController.getVoiceCallSearchRow(focus);
++    if (searchRow != null) {
++      if (act) {
++        searchRow.performClick();
++      }
++      return true;
++    }
++    if (focus instanceof AbsListView) {
++      final AbsListView list = (AbsListView) focus;
++      final View item = list.getSelectedView();
++      if (item instanceof PhoneFavoriteTileView
++          && list.getSelectedItemPosition() != AdapterView.INVALID_POSITION) {
++        if (act) {
++          item.performClick();
++        }
++        return true;
++      }
++    }
++    return false;
++  }
++
+   /**
+    * CALL on a call log entry focused with the D-pad does what the call button of the entry does;
+    * that button cannot take the focus. The D-pad may rest on a view inside the entry, such as its
+diff --git a/java/com/android/dialer/searchfragment/list/NewSearchFragment.java b/java/com/android/dialer/searchfragment/list/NewSearchFragment.java
+index 809f917..e65b452 100644
+--- a/java/com/android/dialer/searchfragment/list/NewSearchFragment.java
++++ b/java/com/android/dialer/searchfragment/list/NewSearchFragment.java
+@@ -59,11 +59,14 @@ import com.android.dialer.logging.Logger;
+ import com.android.dialer.precall.PreCall;
+ import com.android.dialer.searchfragment.common.RowClickListener;
+ import com.android.dialer.searchfragment.common.SearchCursor;
++import com.android.dialer.searchfragment.cp2.SearchContactViewHolder;
+ import com.android.dialer.searchfragment.cp2.SearchContactsCursorLoader;
+ import com.android.dialer.searchfragment.directories.DirectoriesCursorLoader;
+ import com.android.dialer.searchfragment.directories.DirectoriesCursorLoader.Directory;
++import com.android.dialer.searchfragment.directories.DirectoryContactViewHolder;
+ import com.android.dialer.searchfragment.directories.DirectoryContactsCursorLoader;
+ import com.android.dialer.searchfragment.list.SearchActionViewHolder.Action;
++import com.android.dialer.searchfragment.nearbyplaces.NearbyPlaceViewHolder;
+ import com.android.dialer.searchfragment.nearbyplaces.NearbyPlacesCursorLoader;
+ import com.android.dialer.util.CallUtil;
+ import com.android.dialer.util.DialerUtils;
+@@ -535,6 +538,29 @@ public final class NewSearchFragment extends Fragment
+     return false;
+   }
+ 
++  /**
++   * The row of the results that contains the view (for example the view focused with the D-pad),
++   * if a click on that row places a voice call; otherwise null. For the CALL key of keypad phones.
++   */
++  @Nullable
++  public View getVoiceCallRow(@Nullable View view) {
++    if (recyclerView == null || view == null) {
++      return null;
++    }
++    View row = recyclerView.findContainingItemView(view);
++    if (row == null) {
++      return null;
++    }
++    RecyclerView.ViewHolder holder = recyclerView.getChildViewHolder(row);
++    boolean voiceCall =
++        holder instanceof SearchContactViewHolder
++            || holder instanceof NearbyPlaceViewHolder
++            || holder instanceof DirectoryContactViewHolder
++            || (holder instanceof SearchActionViewHolder
++                && ((SearchActionViewHolder) holder).getAction() == Action.MAKE_VOICE_CALL);
++    return voiceCall ? row : null;
++  }
++
+   @Override
+   public void placeVoiceCall(String phoneNumber, int ranking) {
+     placeCall(phoneNumber, ranking, false);
+-- 
+2.47.3
+

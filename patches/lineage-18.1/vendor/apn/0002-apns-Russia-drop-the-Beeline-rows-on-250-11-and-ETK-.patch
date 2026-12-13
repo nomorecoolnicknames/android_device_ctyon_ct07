@@ -1,0 +1,76 @@
+From 02de1f58a97d43f15a99abf73d34844fcc0072a0 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Sat, 26 Sep 2026 02:28:43 +0300
+Subject: [PATCH 2/2] apns: Russia: drop the Beeline rows on 250/11 and ETK on
+ 250/01
+
+250/11 is Yota's code (Beeline is 250/99) and ETK used 250/05. APNs
+are tried in file order, so a Yota SIM set up Beeline's APN before its
+own, and MTS set up MMS on the ETK APN and MMSC.
+---
+ RU.xml | 42 ------------------------------------------
+ 1 file changed, 42 deletions(-)
+
+diff --git a/RU.xml b/RU.xml
+index 9893a76..5522c39 100644
+--- a/RU.xml
++++ b/RU.xml
+@@ -5,20 +5,6 @@
+     SPDX-License-Identifier: Apache-2.0
+ -->
+ <apns version="8">
+-    <apn
+-        mcc="250"
+-        mnc="01"
+-        carrier="ETK"
+-        apn="mms.etk.ru"
+-        mmsc="http://mmsc"
+-        mmsport="8080"
+-        mmsproxy="10.10.30.60"
+-        password="mms"
+-        port=""
+-        proxy=""
+-        type="default,supl,mms"
+-        user="mms"
+-    />
+     <apn
+         mcc="250"
+         mnc="01"
+@@ -230,34 +216,6 @@
+         type="default,supl"
+         user="mts"
+     />
+-    <apn
+-        mcc="250"
+-        mnc="11"
+-        carrier="Beeline MMS"
+-        apn="mms.beeline.ru"
+-        authtype="1"
+-        mmsc="http://mms/"
+-        mmsport="8080"
+-        mmsproxy="192.168.94.23"
+-        password="beeline"
+-        port=""
+-        proxy=""
+-        type="mms"
+-        user="beeline"
+-    />
+-    <apn
+-        mcc="250"
+-        mnc="11"
+-        carrier="Beeline internet"
+-        apn="internet.beeline.ru"
+-        authtype="1"
+-        mmsc=""
+-        password="beeline"
+-        port=""
+-        proxy=""
+-        type="default,supl"
+-        user="beeline"
+-    />
+     <apn
+         mcc="250"
+         mnc="11"
+-- 
+2.47.3
+

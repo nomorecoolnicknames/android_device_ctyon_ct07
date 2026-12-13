@@ -1,0 +1,77 @@
+From b49e820825a028789023fffd521b46356a3beef8 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Sat, 26 Sep 2026 02:28:43 +0300
+Subject: [PATCH 1/2] apns: Russia: add T-Mobile, SberMobile, VTB, Gazprombank,
+ MOTIV and Letai
+
+These operators have their own network codes (250/26, 27, 35, 45, 50
+and 62). On 18.1 vendor/apn already has VTB (250/26), GPB (250/45),
+SberMobile (250/50) and m.tinkoff (250/62). Add the missing ones: Letai
+(250/27), MOTIV (250/35) and the tt APN of 250/62 from the operator's
+current instructions. The 250/62 m.tinkoff row is renamed to
+"T-Mobile Internet" so that, with format.py's carrier sort, it stays
+ahead of tt as it was on 16.0.
+---
+ RU.xml | 25 ++++++++++++++++++++++++-
+ 1 file changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/RU.xml b/RU.xml
+index cf716f9..9893a76 100644
+--- a/RU.xml
++++ b/RU.xml
+@@ -412,6 +412,13 @@
+         type="default,supl"
+         user=""
+     />
++    <apn
++        mcc="250"
++        mnc="27"
++        carrier="Letai Internet"
++        apn="internet.letai.ru"
++        type="default,supl"
++    />
+     <apn
+         mcc="250"
+         mnc="30"
+@@ -435,6 +442,15 @@
+         type="mms"
+         user="mms"
+     />
++    <apn
++        mcc="250"
++        mnc="35"
++        carrier="MOTIV Internet"
++        apn="inet.ycc.ru"
++        password="motiv"
++        type="default,supl"
++        user="motiv"
++    />
+     <apn
+         mcc="250"
+         mnc="39"
+@@ -537,7 +553,7 @@
+     <apn
+         mcc="250"
+         mnc="62"
+-        carrier="Tinkoff Mobile"
++        carrier="T-Mobile Internet"
+         apn="m.tinkoff"
+         authtype="1"
+         mmsc=""
+@@ -547,6 +563,13 @@
+         type="default,supl"
+         user=""
+     />
++    <apn
++        mcc="250"
++        mnc="62"
++        carrier="T-Mobile tt"
++        apn="tt"
++        type="default,supl"
++    />
+     <apn
+         mcc="250"
+         mnc="92"
+-- 
+2.47.3
+
