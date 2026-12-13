@@ -11,7 +11,7 @@
 
 set -e
 
-VERSION=lineage-16.0
+VERSION=${CT07_PATCH_SET:-lineage-18.1}
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${1:-$HERE/../../../..}" && pwd)"
 PATCHES="$HERE/$VERSION"
@@ -31,8 +31,17 @@ for dir in $(cd "$PATCHES" && find . -name '*.patch' -printf '%h\n' | sort -u); 
     project="${dir#./}"
     repo="$ROOT/$project"
     if [ ! -d "$repo/.git" ] && [ ! -f "$repo/.git" ]; then
-        echo "!! $project: not a git project in $ROOT" >&2
-        failed=1
+        echo "== $project (no git, patch -p1)"
+        for patch in "$PATCHES/$project"/*.patch; do
+            if patch -p1 -R -s -f --dry-run -d "$repo" < "$patch" > /dev/null 2>&1; then
+                echo "   already: $(basename "$patch")"
+            elif patch -p1 -s -N -d "$repo" < "$patch"; then
+                echo "   applied: $(basename "$patch")"
+            else
+                echo "!! failed: $project/$(basename "$patch")" >&2
+                failed=1
+            fi
+        done
         continue
     fi
     echo "== $project"

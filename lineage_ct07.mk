@@ -1,4 +1,4 @@
-# LineageOS 16.0 (Android 9 Go, 512 MB profile) for the Ctyon CT07.
+# LineageOS 18.1 (Android 11 Go, 512 MB profile) for the Ctyon CT07.
 
 $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base_telephony.mk)
 
