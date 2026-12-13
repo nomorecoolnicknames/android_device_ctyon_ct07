@@ -1,0 +1,38 @@
+From 37d1b8c5dc756e70bdd81fcbdf5b8b9a5323b03f Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Thu, 24 Sep 2026 16:00:52 +0300
+Subject: [PATCH 05/12] SystemUI: notification shade reachable with a D-pad
+
+Without a touchscreen the expanded shade could not be used: the initial
+focus went to scrim_behind, a full-screen view, and no D-pad key could
+move it (every item lies inside it). ScrimController made both scrims
+focusable outside AOD. A scrim is never a useful focus target; it is now
+never focusable.
+
+QSContainerImpl is no longer clickable in Android 11, so it needs no
+change.
+---
+ .../android/systemui/statusbar/phone/ScrimController.java  | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java
+index 686b871..05952c2 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java
+@@ -310,8 +310,11 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, OnCo
+ 
+         // Scrim might acquire focus when user is navigating with a D-pad or a keyboard.
+         // We need to disable focus otherwise AOD would end up with a gray overlay.
+-        mScrimInFront.setFocusable(!state.isLowPowerState());
+-        mScrimBehind.setFocusable(!state.isLowPowerState());
++        // Outside AOD a focusable scrim is no better: it covers the whole window, so in the
++        // expanded shade it took the initial focus and no D-pad key could move it on to the
++        // quick settings or the notifications (keypad phones without a touch panel).
++        mScrimInFront.setFocusable(false);
++        mScrimBehind.setFocusable(false);
+ 
+         // Cancel blanking transitions that were pending before we requested a new state
+         if (mPendingFrameCallback != null) {
+-- 
+2.47.3
+

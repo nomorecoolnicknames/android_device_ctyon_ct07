@@ -1,0 +1,193 @@
+From f2b70fc0137887f7af6dcff19afde4a644cce556 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Tue, 29 Sep 2026 00:55:20 +0300
+Subject: [PATCH 07/12] SystemUI: keyguard: open the bouncer from a hardware
+ keypad
+
+On a keypad phone without a touchscreen the lock screen clock had no
+reliable way into the bouncer:
+
+- MENU only collapses the notification panel; the bouncer follows only
+  when that collapse runs to its end, and often it did not appear;
+- a focused notification on the clock takes OK (it activates the
+  notification), so OK could not open the bouncer either;
+- the arrow keys move the focus onto the notifications, where the
+  digits of a PIN are lost and OK again activates a notification.
+
+A password could not be entered at all, and a PIN only when typed
+without arrows. Without a touchscreen MENU and OK now open the bouncer
+(or dismiss an insecure keyguard, as MENU does), and the arrows open a
+secure bouncer, before any child view sees the key. While the bouncer
+shows, the arrows can no longer move the focus out of it to the
+notifications behind it.
+---
+ .../phone/NotificationShadeWindowView.java    |  9 ++
+ ...NotificationShadeWindowViewController.java | 83 +++++++++++++++++++
+ .../systemui/statusbar/phone/StatusBar.java   |  2 +-
+ 3 files changed, 93 insertions(+), 1 deletion(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NotificationShadeWindowView.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NotificationShadeWindowView.java
+index bc80a1a..a80b5d1 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NotificationShadeWindowView.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NotificationShadeWindowView.java
+@@ -153,6 +153,10 @@ public class NotificationShadeWindowView extends FrameLayout {
+             return true;
+         }
+ 
++        if (mInteractionEventHandler.interceptLockScreenKey(event)) {
++            return true;
++        }
++
+         if (super.dispatchKeyEvent(event)) {
+             return true;
+         }
+@@ -358,6 +362,11 @@ public class NotificationShadeWindowView extends FrameLayout {
+ 
+         boolean interceptMediaKey(KeyEvent event);
+ 
++        /**
++         * Returns whether a key on the lock screen was taken before the focused view sees it.
++         */
++        boolean interceptLockScreenKey(KeyEvent event);
++
+         boolean dispatchKeyEvent(KeyEvent event);
+     }
+ 
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NotificationShadeWindowViewController.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NotificationShadeWindowViewController.java
+index cd675b9..c504c71 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/NotificationShadeWindowViewController.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/NotificationShadeWindowViewController.java
+@@ -19,6 +19,7 @@ package com.android.systemui.statusbar.phone;
+ import static android.app.StatusBarManager.WINDOW_STATE_SHOWING;
+ 
+ import android.app.StatusBarManager;
++import android.content.res.Configuration;
+ import android.graphics.RectF;
+ import android.hardware.display.AmbientDisplayConfiguration;
+ import android.media.AudioManager;
+@@ -27,6 +28,7 @@ import android.os.PowerManager;
+ import android.os.SystemClock;
+ import android.os.UserHandle;
+ import android.provider.Settings;
++import android.view.FocusFinder;
+ import android.view.GestureDetector;
+ import android.view.InputDevice;
+ import android.view.KeyEvent;
+@@ -46,6 +48,7 @@ import com.android.systemui.statusbar.DragDownHelper;
+ import com.android.systemui.statusbar.NotificationLockscreenUserManager;
+ import com.android.systemui.statusbar.NotificationShadeDepthController;
+ import com.android.systemui.statusbar.PulseExpansionHandler;
++import com.android.systemui.statusbar.StatusBarState;
+ import com.android.systemui.statusbar.SuperStatusBarViewFactory;
+ import com.android.systemui.statusbar.SysuiStatusBarStateController;
+ import com.android.systemui.statusbar.notification.DynamicPrivacyController;
+@@ -369,6 +372,11 @@ public class NotificationShadeWindowViewController {
+                 return mService.interceptMediaKey(event);
+             }
+ 
++            @Override
++            public boolean interceptLockScreenKey(KeyEvent event) {
++                return NotificationShadeWindowViewController.this.interceptLockScreenKey(event);
++            }
++
+             @Override
+             public boolean dispatchKeyEvent(KeyEvent event) {
+                 boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+@@ -503,6 +511,81 @@ public class NotificationShadeWindowViewController {
+         mDragDownHelper = dragDownHelper;
+     }
+ 
++    /**
++     * Without a touchscreen the lock screen clock has no reliable way into the bouncer:
++     * MENU only collapses the panel and the bouncer follows when the collapse ends, a
++     * focused notification takes OK, and the arrows move the focus onto the notifications,
++     * where the digits are lost. Here MENU and OK open the bouncer (or dismiss an insecure
++     * keyguard, as MENU does) and the arrows open a secure one, before any child sees them.
++     * Once the bouncer shows, the arrows cannot take the focus out of it to the
++     * notifications, which stay focusable behind it.
++     */
++    private boolean interceptLockScreenKey(KeyEvent event) {
++        if (mService == null
++                || mStatusBarStateController.getState() != StatusBarState.KEYGUARD
++                || mView.getResources().getConfiguration().touchscreen
++                        != Configuration.TOUCHSCREEN_NOTOUCH) {
++            return false;
++        }
++        final int keyCode = event.getKeyCode();
++        final int direction;
++        switch (keyCode) {
++            case KeyEvent.KEYCODE_DPAD_UP: direction = View.FOCUS_UP; break;
++            case KeyEvent.KEYCODE_DPAD_DOWN: direction = View.FOCUS_DOWN; break;
++            case KeyEvent.KEYCODE_DPAD_LEFT: direction = View.FOCUS_LEFT; break;
++            case KeyEvent.KEYCODE_DPAD_RIGHT: direction = View.FOCUS_RIGHT; break;
++            default: direction = 0; break;
++        }
++        if (mService.isBouncerShowing()) {
++            if (direction == 0) {
++                return false;
++            }
++            final View host = mView.findViewById(R.id.keyguard_host_view);
++            final View focused = mView.findFocus();
++            if (!(host instanceof ViewGroup) || focused == null || !isInside(focused, host)) {
++                return false;
++            }
++            final FocusFinder finder = FocusFinder.getInstance();
++            final View next = finder.findNextFocus(mView, focused, direction);
++            if (next == null || isInside(next, host)) {
++                return false;
++            }
++            // The notifications behind are nearer than, e.g., the emergency button at the
++            // bottom: move within the bouncer instead.
++            final View inside = finder.findNextFocus((ViewGroup) host, focused, direction);
++            if (inside != null && event.getAction() == KeyEvent.ACTION_DOWN) {
++                inside.requestFocus(direction);
++            }
++            return true;
++        }
++        final boolean open;
++        if (keyCode == KeyEvent.KEYCODE_MENU || KeyEvent.isConfirmKey(keyCode)) {
++            open = mService.shouldUnlockOnMenuPressed();
++        } else if (direction != 0) {
++            open = mService.isDeviceInteractive()
++                    && !mKeyguardStateController.canDismissLockScreen();
++        } else {
++            return false;
++        }
++        if (!open) {
++            return false;
++        }
++        if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
++            mService.showBouncerIfKeyguard();
++        }
++        return true;
++    }
++
++    private static boolean isInside(View view, View ancestor) {
++        for (View v = view; v != null; v = v.getParent() instanceof View
++                ? (View) v.getParent() : null) {
++            if (v == ancestor) {
++                return true;
++            }
++        }
++        return false;
++    }
++
+     private boolean isIntersecting(View view, float x, float y) {
+         mTempLocation = view.getLocationOnScreen();
+         mTempRect.set(mTempLocation[0], mTempLocation[1], mTempLocation[0] + view.getWidth(),
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBar.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBar.java
+index 1e85bc7..874bef5 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBar.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/StatusBar.java
+@@ -3781,7 +3781,7 @@ public class StatusBar extends SystemUI implements DemoMode,
+         return false;
+     }
+ 
+-    private void showBouncerIfKeyguard() {
++    void showBouncerIfKeyguard() {
+         if ((mState == StatusBarState.KEYGUARD || mState == StatusBarState.SHADE_LOCKED)
+                 && !mKeyguardViewMediator.isHiding()) {
+             mStatusBarKeyguardViewManager.showBouncer(true /* scrimmed */);
+-- 
+2.47.3
+

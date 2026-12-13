@@ -1,0 +1,48 @@
+From 059e5c7a836ffaad49707e844cce7445a2730a60 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Thu, 24 Sep 2026 15:22:19 +0300
+Subject: [PATCH 04/12] SystemUI: power menu items reachable with a D-pad
+
+On Android 11 the power menu no longer has the focusable full-screen
+HardwareUiLayout, and its items have a background, so the default focus
+highlight shows on them. What is left in the way of a keypad: the
+scroll view below the items (device controls, wallet) is focusable
+itself, so DOWN from the items moved the focus to an empty area where
+OK did nothing. Without a touchscreen the scroll view is no focus stop;
+its children still are.
+---
+ .../systemui/globalactions/GlobalActionsDialog.java   | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialog.java b/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialog.java
+index 981870c..1d1c3a9 100644
+--- a/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialog.java
++++ b/packages/SystemUI/src/com/android/systemui/globalactions/GlobalActionsDialog.java
+@@ -54,6 +54,7 @@ import android.content.IntentFilter;
+ import android.content.SharedPreferences;
+ import android.content.pm.UserInfo;
+ import android.content.res.ColorStateList;
++import android.content.res.Configuration;
+ import android.content.res.Resources;
+ import android.database.ContentObserver;
+ import android.graphics.Bitmap;
+@@ -2680,6 +2681,16 @@ public class GlobalActionsDialog implements DialogInterface.OnDismissListener,
+             mLockMessageContainer = requireViewById(
+                     com.android.systemui.R.id.global_actions_lock_message_container);
+             mLockMessage = requireViewById(com.android.systemui.R.id.global_actions_lock_message);
++            // Without a touchscreen the scroll view under the items (device controls, wallet)
++            // took the D-pad focus as a whole: a stop below the items that showed nothing and
++            // where OK did nothing. Its children can still take the focus.
++            if (mContext.getResources().getConfiguration().touchscreen
++                    == Configuration.TOUCHSCREEN_NOTOUCH) {
++                View gridRoot = findViewById(com.android.systemui.R.id.global_actions_grid_root);
++                if (gridRoot != null && gridRoot.getParent() instanceof View) {
++                    ((View) gridRoot.getParent()).setFocusable(false);
++                }
++            }
+ 
+             View overflowButton = findViewById(
+                     com.android.systemui.R.id.global_actions_overflow_button);
+-- 
+2.47.3
+
