@@ -337,7 +337,7 @@ bin/tiny_swapoff
 bin/tiny_swapon
 lib/libaed.so
 lib/libdirect-coredump.so
-lib/libfs_mgr.so
+lib/libfs_mgr.so:lib/libfs_mtk.so
 lib/libgabi++.so
 lib/libmatv_cust.so
 lib/libmediatek_exceptionlog.so

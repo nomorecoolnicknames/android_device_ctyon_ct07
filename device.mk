@@ -201,6 +201,12 @@ PRODUCT_PACKAGES += \
 # gps.mt6737t.so needs libcurl.
 PRODUCT_PACKAGES += libcurl
 
+# Platform builds of libraries the stock audio HAL and vibrator use.
+PRODUCT_PACKAGES += \
+    libtinycompress \
+    libtinyxml \
+    vibrator.default
+
 # Display and memory
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.sf.lcd_density=120 \
