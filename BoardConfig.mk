@@ -89,18 +89,21 @@ TARGET_SYSTEM_PROP += $(DEVICE_PATH)/system.prop
 # SELinux: labels for the MediaTek GPU nodes (mali0, /proc/ged)
 BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy
 
-# SELinux: the M-era MTK rules violate Pie neverallows; runtime is permissive.
+# SELinux: the M-era MTK rules violate neverallows; runtime is permissive.
+# Without a split policy the build compiles one monolithic /sepolicy into
+# the system root (system/sepolicy/Android.mk) and BOARD_SEPOLICY_DIRS go
+# into it as vendor policy.
 SELINUX_IGNORE_NEVERALLOWS := true
 
-# Preopt the apps too: a userdebug build otherwise compiles only the boot
-# image and system_server (build/make/core/dex_preopt.mk), and the apps run
-# unverified from the APK or with the "verify" filter until the phone sits
-# idle on a charger. Default filter quicken; speed for the apps that are
-# always running (lineage_ct07.mk).
+# Preopt the apps too. Android 11 defaults this to true only for eng builds
+# (build/make/core/dex_preopt_config.mk); kept explicit so that the apps do
+# not run unverified from the APK until the phone sits idle on a charger.
+# Default filter quicken; speed for the apps that are always running
+# (lineage_ct07.mk).
 WITH_DEXPREOPT_BOOT_IMG_AND_SYSTEM_SERVER_ONLY := false
 
 # jemalloc low-memory configuration (Android Go): one arena, no thread cache
-# (external/jemalloc/Android.bp).
+# (external/jemalloc_new/Android.bp).
 MALLOC_SVELTE := true
 
 # Wi-Fi: MT6735 CONSYS, driver state and mode through /dev/wmtWifi. AP mode
