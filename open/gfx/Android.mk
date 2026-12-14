@@ -10,7 +10,7 @@ LOCAL_MODULE_PATH := $(TARGET_OUT_SHARED_LIBRARIES)/hw
 LOCAL_SRC_FILES := src/gralloc/gralloc.c
 LOCAL_C_INCLUDES := $(LOCAL_PATH)/src/include
 LOCAL_HEADER_LIBRARIES := libnativewindow_headers libnativebase_headers libarect_headers
-LOCAL_SHARED_LIBRARIES := liblog libcutils libhardware libion_mtk
+LOCAL_SHARED_LIBRARIES := liblog libcutils libhardware libion_mtk libgralloc_extra
 LOCAL_CFLAGS := -Wall -Wno-unused-parameter
 include $(BUILD_SHARED_LIBRARY)
 
