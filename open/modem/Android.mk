@@ -7,8 +7,8 @@ LOCAL_MODULE := md_ctrl
 LOCAL_MODULE_TAGS := optional
 LOCAL_MULTILIB := 32
 LOCAL_SRC_FILES := src/md_ctrl/md_ctrl.c
-LOCAL_SHARED_LIBRARIES := liblog libcutils liblogwrap
-LOCAL_CFLAGS := -Wall -Wno-unused-parameter -Wno-sign-compare -DMD_CTRL_A11_LOGWRAP
+LOCAL_SHARED_LIBRARIES := liblog libcutils libshim_ct07_exec
+LOCAL_CFLAGS := -Wall -Wno-unused-parameter -Wno-sign-compare
 include $(BUILD_EXECUTABLE)
 
 include $(CLEAR_VARS)
