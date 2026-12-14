@@ -3,8 +3,10 @@
 $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base_telephony.mk)
 
 # lmkd at medium pressure kills from oom_adj 800 (the lmkd default) instead
-# of 700 (go_defaults_512): the previous app (700) is spared, cached (900+)
-# and B services (800) go first anyway. Before the inherit: first one wins.
+# of 700 (go_defaults_512.prop): the previous app (700) is spared, cached
+# (900+) and B services (800) go first anyway. PRODUCT_PROPERTY_OVERRIDES
+# lines follow the TARGET_SYSTEM_PROP files in build.prop, and init keeps
+# the last value of a property.
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.lmk.medium=800
 
@@ -29,7 +31,7 @@ PRODUCT_SHIPPING_API_LEVEL := 23
 PRODUCT_FULL_TREBLE_OVERRIDE := false
 PRODUCT_GMS_CLIENTID_BASE := android-ctyon
 
-# Dalvik heap: go_defaults_512 sets 128m/256m; the rest follows the
+# Dalvik heap: go_defaults_common.prop sets 128m/256m; the rest follows the
 # phone-hdpi-512 profile, except the target utilization, which stays at the
 # ART default (0.5) as on Android Go. Set here, in the top product makefile,
 # to win.

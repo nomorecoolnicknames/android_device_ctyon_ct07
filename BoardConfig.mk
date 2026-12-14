@@ -81,7 +81,10 @@ TARGET_OTA_ASSERT_DEVICE := ct07,bd6737t_35g_a_m0
 # releasetools.py: the OTA wipes /data/dalvik-cache.
 TARGET_RELEASETOOLS_EXTENSIONS := $(DEVICE_PATH)
 
-TARGET_SYSTEM_PROP := $(DEVICE_PATH)/system.prop
+# +=: go_defaults_512.mk and go_defaults_common.mk add their prop files
+# (heap sizes, lmkd, pm.dexopt.shared) to TARGET_SYSTEM_PROP on Android 11,
+# and the product makefiles are read before this file.
+TARGET_SYSTEM_PROP += $(DEVICE_PATH)/system.prop
 
 # SELinux: labels for the MediaTek GPU nodes (mali0, /proc/ged)
 BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy
