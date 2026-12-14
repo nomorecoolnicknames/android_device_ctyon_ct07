@@ -160,3 +160,6 @@ TARGET_LD_SHIM_LIBS := \
     /system/lib/libcam.utils.sensorlistener.so|/system/lib/libsensor.so
 
 -include vendor/ctyon/ct07/BoardConfigVendor.mk
+
+# Stock M blobs: their DT_NEEDED lists are not mirrored in the prebuilt modules.
+BUILD_BROKEN_PREBUILT_ELF_FILES := true
