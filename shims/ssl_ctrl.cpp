@@ -27,3 +27,7 @@ extern "C" long SSL_ctrl(SSL* ssl, int cmd, long larg, void* parg) {
   ALOGW("SSL_ctrl: unsupported cmd %d (larg %ld)", cmd, larg);
   return 0;
 }
+
+// SSLv3 is gone from BoringSSL; negotiate TLS instead.
+extern "C" const SSL_METHOD* SSLv3_client_method() { return TLS_client_method(); }
+extern "C" const SSL_METHOD* SSLv3_server_method() { return TLS_server_method(); }

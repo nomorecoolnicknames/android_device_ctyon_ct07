@@ -142,6 +142,23 @@ DEVICE_MANIFEST_FILE := $(DEVICE_PATH)/manifest.xml
 # Shims for symbols the stock Android 6.0 blobs import (shims/,
 # vendor/mediatek/symbols; libsensor: SensorManager moved out of libgui).
 TARGET_LD_SHIM_LIBS := \
+    /system/lib/hw/gralloc.mt6737t.so|/system/lib/libshim_ct07_gfx.so \
+    /system/lib/egl/libGLES_mali.so|/system/lib/libshim_ct07_gfx.so \
+    /system/lib/libcam_utils.so|/system/lib/libshim_ct07_gfx.so \
+    /system/lib/hw/hwcomposer.mt6737t.so|/system/lib/libshim_ct07_ui.so \
+    /system/lib/libui_ext.so|/system/lib/libshim_ct07_ui.so \
+    /system/lib/libgui_ext.so|/system/lib/libshim_ct07_ui.so \
+    /system/lib/libMtkOmxVdecEx.so|/system/lib/libshim_ct07_ui.so \
+    /system/lib/libcam_utils.so|/system/lib/libshim_ct07_ui.so \
+    /system/lib/libcam.camnode.so|/system/lib/libshim_ct07_ui.so \
+    /system/lib/libcam.client.so|/system/lib/libshim_ct07_ui.so \
+    /system/lib/libmmsdkservice.feature.so|/system/lib/libshim_ct07_ui.so \
+    /system/bin/md_ctrl|/system/lib/libshim_ct07_exec.so \
+    /system/bin/resize_ext4|/system/lib/libshim_ct07_exec.so \
+    /system/lib/librilmtk.so|/system/lib/libshim_ct07.so \
+    /system/lib/librpcril.so|/system/lib/libshim_ct07.so \
+    /system/lib/libmal_rilproxy.so|/system/lib/libshim_ct07.so \
+    /system/bin/nvram_agent_binder|/system/lib/libshim_ct07.so \
     /system/lib/libvcodecdrv.so|/system/lib/libshim_ct07.so \
     /system/lib/libMtkOmxVdecEx.so|/system/lib/libshim_ct07.so \
     /system/lib/libmtkjpeg.so|/system/lib/libshim_ct07.so \
