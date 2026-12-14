@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Thu, 3 Sep 2026 18:57:42 +0300
+Subject: [PATCH 6/8] camera: provider@2.4: legacy MediaTek HAL support
+
+The MediaTek metadata providers look up per-sensor tables by name, which
+fails unless libcam.halsensor.so and libmtkcam_metastore.so are in the
+global symbol scope, so load them RTLD_GLOBAL when present.
+
+The service also joins sdcard_rw and media_rw, which the vendor HAL
+uses for its files.
+
+The switch of the legacy provider to /dev/binder, the other half of the
+LOS 16 change, is already in this tree.
+---
+ .../android.hardware.camera.provider@2.4-service.rc  |  2 +-
+ camera/provider/2.4/default/service.cpp              | 12 ++++++++++++
+ 2 files changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc b/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc
+index f7ac9f8..1d6d608 100644
+--- a/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc
++++ b/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc
+@@ -2,7 +2,7 @@ service vendor.camera-provider-2-4 /vendor/bin/hw/android.hardware.camera.provid
+     interface android.hardware.camera.provider@2.4::ICameraProvider legacy/0
+     class hal
+     user cameraserver
+-    group audio camera input drmrpc
++    group audio camera input drmrpc sdcard_rw media_rw
+     ioprio rt 4
+     capabilities SYS_NICE
+     task_profiles CameraServiceCapacity MaxPerformance
+diff --git a/camera/provider/2.4/default/service.cpp b/camera/provider/2.4/default/service.cpp
+index 3fe06d8..7a20d3c 100644
+--- a/camera/provider/2.4/default/service.cpp
++++ b/camera/provider/2.4/default/service.cpp
+@@ -22,6 +22,7 @@
+ 
+ #include <android/hardware/camera/provider/2.4/ICameraProvider.h>
+ #include <binder/ProcessState.h>
++#include <dlfcn.h>
+ #include <hidl/LegacySupport.h>
+ 
+ using android::status_t;
+@@ -63,6 +64,17 @@ int main()
+     // hal_camera_default to be allowed binder_device rather than
+     // vndbinder_device.
+     android::ProcessState::initWithDriver("/dev/binder");
++
++    // The MediaTek metadata providers look up per-sensor tables by name,
++    // which needs the sensor libraries in the global symbol scope.
++    for (const char* lib : {"libcam.halsensor.so", "libmtkcam_metastore.so"}) {
++        if (dlopen(lib, RTLD_NOW | RTLD_GLOBAL) == nullptr) {
++            ALOGW("%s not loaded globally: %s", lib, dlerror());
++        } else {
++            ALOGI("%s loaded into the global scope", lib);
++        }
++    }
++
+     status_t status;
+     if (kLazyService) {
+         status = defaultLazyPassthroughServiceImplementation<ICameraProvider>("legacy/0",

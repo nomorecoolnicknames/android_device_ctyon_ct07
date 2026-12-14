@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Thu, 3 Sep 2026 18:57:42 +0300
+Subject: [PATCH 5/8] camera: device@1.0: support MediaTek legacy HAL1 modules
+
+MediaTek's HAL1 camera modules (libcam.client) assume that the
+buffer_handle_t* returned by dequeue_buffer points at the handle member
+of an ANativeWindowBuffer, as it did before O; the module steps back to
+the enclosing buffer and calls common.incRef/decRef on it. Keep each
+preview buffer handle inside a real ANativeWindowBuffer with the preview
+geometry and no-op refcount hooks.
+
+The other half of the LOS 16 change, the fallback to the open device for
+a NULL user cookie, is already in this tree.
+---
+ camera/device/1.0/default/Android.bp         |  3 ++
+ camera/device/1.0/default/CameraDevice.cpp   | 36 +++++++++++++++++---
+ camera/device/1.0/default/CameraDevice_1_0.h | 21 +++++++++++-
+ 3 files changed, 55 insertions(+), 5 deletions(-)
+
+diff --git a/camera/device/1.0/default/Android.bp b/camera/device/1.0/default/Android.bp
+index 788eaca..13ac4b7 100644
+--- a/camera/device/1.0/default/Android.bp
++++ b/camera/device/1.0/default/Android.bp
+@@ -30,8 +30,11 @@ cc_library_shared {
+     static_libs: [
+         "android.hardware.camera.common@1.0-helper",
+     ],
++    // Exported: modules that include CameraDevice_1_0.h need nativebase.h.
+     header_libs: [
++        "libnativebase_headers",
+         "media_plugin_headers",
+     ],
++    export_header_lib_headers: ["libnativebase_headers"],
+     export_include_dirs: ["."],
+ }
+diff --git a/camera/device/1.0/default/CameraDevice.cpp b/camera/device/1.0/default/CameraDevice.cpp
+index e348172..0788590 100644
+--- a/camera/device/1.0/default/CameraDevice.cpp
++++ b/camera/device/1.0/default/CameraDevice.cpp
+@@ -138,12 +138,22 @@ void CameraDevice::setConnectionStatus(bool connected) {
+ void CameraDevice::CameraPreviewWindow::cleanUpCirculatingBuffers() {
+     Mutex::Autolock _l(mLock);
+     for (auto pair : mCirculatingBuffers) {
+-        sHandleImporter.freeBuffer(pair.second);
++        sHandleImporter.freeBuffer(pair.second.handle);
+     }
+     mCirculatingBuffers.clear();
+     mBufferIdMap.clear();
+ }
+ 
++#if !defined(__LP64__)
++// The layout MediaTek's HAL1 depends on (ILP32).
++static_assert(offsetof(ANativeWindowBuffer, handle) == 60,
++        "MTK HAL1 expects handle at ANativeWindowBuffer+60");
++static_assert(offsetof(ANativeWindowBuffer, common.incRef) == 24,
++        "MTK HAL1 expects incRef at +24");
++static_assert(offsetof(ANativeWindowBuffer, common.decRef) == 28,
++        "MTK HAL1 expects decRef at +28");
++#endif
++
+ int CameraDevice::sDequeueBuffer(struct preview_stream_ops* w,
+                                    buffer_handle_t** buffer, int *stride) {
+     CameraPreviewWindow* object = static_cast<CameraPreviewWindow*>(w);
+@@ -171,11 +181,19 @@ int CameraDevice::sDequeueBuffer(struct preview_stream_ops* w,
+                         s = Status::INTERNAL_ERROR;
+                         return;
+                     } else {
+-                        object->mCirculatingBuffers[bufferId] = importedBuf;
+-                        object->mBufferIdMap[&(object->mCirculatingBuffers[bufferId])] = bufferId;
++                        auto& cb = object->mCirculatingBuffers[bufferId];
++                        cb.width = object->mPreviewWidth;
++                        cb.height = object->mPreviewHeight;
++                        cb.stride = static_cast<int>(strd);
++                        cb.format = object->mPreviewFormat;
++                        cb.usage_deprecated = object->mPreviewUsage;
++                        cb.usage = static_cast<uint32_t>(object->mPreviewUsage);
++                        cb.layerCount = 1;
++                        cb.handle = importedBuf;
++                        object->mBufferIdMap[&cb.handle] = bufferId;
+                     }
+                 }
+-                *buffer = &(object->mCirculatingBuffers[bufferId]);
++                *buffer = &(object->mCirculatingBuffers[bufferId].handle);
+                 *stride = strd;
+             }
+         });
+@@ -226,6 +244,12 @@ int CameraDevice::sSetBuffersGeometry(struct preview_stream_ops* w,
+     }
+ 
+     object->cleanUpCirculatingBuffers();
++    {
++        Mutex::Autolock _l(object->mLock);
++        object->mPreviewWidth = width;
++        object->mPreviewHeight = height;
++        object->mPreviewFormat = format;
++    }
+     return getStatusT(
+             object->mPreviewCallback->setBuffersGeometry(width, height, (PixelFormat) format));
+ }
+@@ -259,6 +283,10 @@ int CameraDevice::sSetUsage(struct preview_stream_ops* w, int usage) {
+     }
+ 
+     object->cleanUpCirculatingBuffers();
++    {
++        Mutex::Autolock _l(object->mLock);
++        object->mPreviewUsage = usage;
++    }
+     return getStatusT(object->mPreviewCallback->setUsage((BufferUsage)usage));
+ }
+ 
+diff --git a/camera/device/1.0/default/CameraDevice_1_0.h b/camera/device/1.0/default/CameraDevice_1_0.h
+index b281e4e..7a1ecfb 100644
+--- a/camera/device/1.0/default/CameraDevice_1_0.h
++++ b/camera/device/1.0/default/CameraDevice_1_0.h
+@@ -18,6 +18,7 @@
+ #define ANDROID_HARDWARE_CAMERA_DEVICE_V1_0_CAMERADEVICE_H
+ 
+ #include <unordered_map>
++#include <nativebase/nativebase.h>
+ #include "utils/Mutex.h"
+ #include "utils/SortedVector.h"
+ #include "CameraModule.h"
+@@ -152,10 +153,28 @@ private:
+         // Called when we expect buffer will be re-allocated
+         void cleanUpCirculatingBuffers();
+ 
++        // MediaTek's legacy HAL1 treats the buffer_handle_t* from
++        // dequeue_buffer as &ANativeWindowBuffer::handle, as the pre-O
++        // framework returned it, and calls incRef/decRef through the
++        // enclosing ANativeWindowBuffer. Keep each handle inside a real one;
++        // the map owns the buffers, so the refcount hooks do nothing.
++        struct CirculatingBuffer : public ANativeWindowBuffer {
++            CirculatingBuffer() {
++                common.incRef = sRefHook;
++                common.decRef = sRefHook;
++            }
++            static void sRefHook(struct android_native_base_t*) {}
++        };
++
+         Mutex mLock;
+         sp<ICameraDevicePreviewCallback> mPreviewCallback = nullptr;
+-        std::unordered_map<uint64_t, buffer_handle_t> mCirculatingBuffers;
++        std::unordered_map<uint64_t, CirculatingBuffer> mCirculatingBuffers;
+         std::unordered_map<buffer_handle_t*, uint64_t> mBufferIdMap;
++        // Preview geometry, kept for the embedded ANativeWindowBuffer.
++        int mPreviewWidth = 0;
++        int mPreviewHeight = 0;
++        int mPreviewFormat = 0;
++        int mPreviewUsage = 0;
+     } mHalPreviewWindow;
+ 
+     // gating access to mDevice, mInitFail, mDisconnected
