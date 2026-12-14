@@ -1,24 +1,157 @@
 <!--
-  Device VINTF manifest (/system/vendor/manifest.xml). Only Wi-Fi is declared:
-  HalDeviceManager asks the manifest for IWifi and never powers the chip
-  without it. Every other HAL resolves through hwbinder, then passthrough.
+  Device VINTF manifest, installed as /vendor/etc/vintf/manifest.xml
+  (= /system/vendor/etc/vintf/manifest.xml). No target-level: with
+  PRODUCT_ENFORCE_VINTF_MANIFEST false, assemble_vintf sets it to "legacy".
+
+  Android 11 finds several HALs only through this manifest:
+  - audioserver loads libaudiohal only for a declared IDevicesFactory and
+    IEffectsFactory version (libaudiohal FactoryHalHidl.cpp hasHalService);
+  - keystore, cameraserver and the DRM framework enumerate instances with
+    listManifestByInterface;
+  - for a declared hwbinder HAL, getService waits for the server instead of
+    loading the -impl library into the client when the server is late.
+  Every hwbinder entry below must have a running service, or its clients
+  wait for it forever.
+
+  Wi-Fi (IWifi 1.4), wpa_supplicant (1.3), hostapd (1.2), health (2.1) and
+  CAS (1.2) bring their own fragments in /vendor/etc/vintf/manifest/. They
+  must not be repeated here: two entries with the same HAL name and major
+  version make the whole device manifest fail to load
+  (libvintf HalManifest::shouldAdd, VintfObject::addDirectoryManifests).
 -->
 <manifest version="1.0" type="device">
     <hal format="hidl">
-        <name>android.hardware.wifi</name>
+        <name>android.hardware.audio</name>
         <transport>hwbinder</transport>
-        <version>1.2</version>
+        <version>2.0</version>
         <interface>
-            <name>IWifi</name>
+            <name>IDevicesFactory</name>
             <instance>default</instance>
         </interface>
     </hal>
     <hal format="hidl">
-        <name>android.hardware.wifi.supplicant</name>
+        <name>android.hardware.audio.effect</name>
+        <transport>hwbinder</transport>
+        <version>6.0</version>
+        <interface>
+            <name>IEffectsFactory</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+    <hal format="hidl">
+        <name>android.hardware.bluetooth</name>
+        <transport>hwbinder</transport>
+        <version>1.0</version>
+        <interface>
+            <name>IBluetoothHci</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+    <hal format="hidl">
+        <name>android.hardware.camera.provider</name>
+        <transport>hwbinder</transport>
+        <version>2.4</version>
+        <interface>
+            <name>ICameraProvider</name>
+            <instance>legacy/0</instance>
+        </interface>
+    </hal>
+    <hal format="hidl">
+        <name>android.hardware.configstore</name>
         <transport>hwbinder</transport>
         <version>1.1</version>
         <interface>
-            <name>ISupplicant</name>
+            <name>ISurfaceFlingerConfigs</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+    <hal format="hidl">
+        <name>android.hardware.drm</name>
+        <transport>hwbinder</transport>
+        <version>1.0</version>
+        <interface>
+            <name>ICryptoFactory</name>
+            <instance>default</instance>
+        </interface>
+        <interface>
+            <name>IDrmFactory</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+    <!-- GNSS runs in system_server (device.mk), no service. -->
+    <hal format="hidl">
+        <name>android.hardware.gnss</name>
+        <transport>passthrough</transport>
+        <version>1.0</version>
+        <interface>
+            <name>IGnss</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+    <hal format="hidl">
+        <name>android.hardware.graphics.allocator</name>
+        <transport>hwbinder</transport>
+        <version>2.0</version>
+        <interface>
+            <name>IAllocator</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+    <hal format="hidl">
+        <name>android.hardware.graphics.composer</name>
+        <transport>hwbinder</transport>
+        <version>2.1</version>
+        <interface>
+            <name>IComposer</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+    <hal format="hidl">
+        <name>android.hardware.graphics.mapper</name>
+        <transport>passthrough</transport>
+        <version>2.0</version>
+        <interface>
+            <name>IMapper</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+    <hal format="hidl">
+        <name>android.hardware.keymaster</name>
+        <transport>hwbinder</transport>
+        <version>3.0</version>
+        <interface>
+            <name>IKeymasterDevice</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+    <hal format="hidl">
+        <name>android.hardware.light</name>
+        <transport>hwbinder</transport>
+        <version>2.0</version>
+        <interface>
+            <name>ILight</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+    <hal format="hidl">
+        <name>android.hardware.media.omx</name>
+        <transport>hwbinder</transport>
+        <version>1.0</version>
+        <interface>
+            <name>IOmx</name>
+            <instance>default</instance>
+        </interface>
+        <interface>
+            <name>IOmxStore</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+    <hal format="hidl">
+        <name>android.hardware.vibrator</name>
+        <transport>hwbinder</transport>
+        <version>1.0</version>
+        <interface>
+            <name>IVibrator</name>
             <instance>default</instance>
         </interface>
     </hal>
