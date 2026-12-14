@@ -6,7 +6,7 @@ include $(CLEAR_VARS)
 LOCAL_MODULE := libcustom_nvram
 LOCAL_MODULE_TAGS := optional
 LOCAL_MULTILIB := 32
-LOCAL_SRC_FILES := src/libcustom_nvram/custom_nvram.c src/libcustom_nvram/records.c
+LOCAL_SRC_FILES := src/libcustom_nvram/custom_nvram.c src/libcustom_nvram/extra_defaults.c src/libcustom_nvram/records.c
 LOCAL_C_INCLUDES := $(LOCAL_PATH)/include
 LOCAL_SHARED_LIBRARIES := liblog libcutils
 LOCAL_CFLAGS := -Wall -Wno-unused-parameter
