@@ -100,7 +100,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
 # No sensors HAL: the stock module is API 1.0, which sensors@1.0-impl
 # rejects, and the accelerometer does not respond on I2C.
 PRODUCT_PACKAGES += \
-    android.hardware.graphics.composer@2.1-impl \
     android.hardware.graphics.composer@2.1-service \
     android.hardware.graphics.allocator@2.0-impl \
     android.hardware.graphics.allocator@2.0-service \
@@ -122,6 +121,13 @@ PRODUCT_PACKAGES += \
     android.hardware.gnss@1.0-impl \
     android.hardware.drm@1.0-impl \
     android.hardware.drm@1.0-service
+
+# Battery: Android 11 has no healthd in the system image, and
+# BatteryService stops system_server without an IHealth instance. The
+# default 2.1 implementation reads /sys/class/power_supply.
+PRODUCT_PACKAGES += \
+    android.hardware.health@2.1-impl \
+    android.hardware.health@2.1-service
 
 # GNSS runs passthrough inside system_server (no gnss@1.0-service): the
 # legacy module is not safe to keep alive across system_server restarts.
@@ -166,7 +172,6 @@ PRODUCT_PACKAGES += \
     android.hardware.wifi@1.0-service \
     wificond \
     wpa_supplicant \
-    wpa_supplicant.conf \
     hostapd \
     lib_driver_cmd_mt66xx \
     libwpa_client \
