@@ -728,7 +728,6 @@ on property:vold.decrypt=trigger_restart_framework
 
 on property:vold.decrypt=trigger_shutdown_framework
     start stop_modem
-    start swapoff_action
     stop stp_dump
     write /proc/bootprof "trigger_shutdown_framework"
 
@@ -861,17 +860,6 @@ on property:service.pppoe_wlan0.enable=1
     write /proc/sys/net/netfilter/nf_conntrack_tcp_no_window_check 1
     write /proc/sys/net/ipv4/tcp_rto_min 400
     write /proc/sys/net/ipv4/tcp_early_retrans 0
-
-service enableswap /system/bin/sh /enableswap.sh
-    class late_start
-    oneshot
-    seclabel u:r:enableswap:s0
-
-service swapoff_action /system/bin/sh /disableswap.sh
-    class main
-    disabled
-    oneshot
-    seclabel u:r:disableswap:s0
 
 # mtk_agpsd needs SSL_ctrl from libshim_ct07_icu (board/shims.mk).
 service agpsd /system/bin/mtk_agpsd
