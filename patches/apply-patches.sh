@@ -4,7 +4,7 @@
 #
 #   device/bird/ct07/patches/apply-patches.sh [ROM root]
 #
-# Every patch is applied with "git am" on the checked-out revision of its
+# lineage-16.0: every patch is applied with "git am" on the checked-out revision of its
 # project. Patches whose subject is already in the project's recent history
 # are skipped, so the script can be re-run, e.g. after a repo sync.
 #
@@ -30,8 +30,8 @@ failed=0
 for dir in $(cd "$PATCHES" && find . -name '*.patch' -printf '%h\n' | sort -u); do
     project="${dir#./}"
     repo="$ROOT/$project"
-    if [ ! -d "$repo/.git" ] && [ ! -f "$repo/.git" ]; then
-        echo "== $project (no git, patch -p1)"
+    if [ "${CT07_PATCH_SET:-lineage-18.1}" != lineage-16.0 ]; then
+        echo "== $project (patch -p1)"
         for patch in "$PATCHES/$project"/*.patch; do
             if patch -p1 -R -s -f --dry-run -d "$repo" < "$patch" > /dev/null 2>&1; then
                 echo "   already: $(basename "$patch")"
