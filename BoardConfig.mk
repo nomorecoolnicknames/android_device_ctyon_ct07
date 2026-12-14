@@ -49,6 +49,9 @@ TARGET_KERNEL_HEADER_ARCH := arm
 # Kernel: arm64 Image.gz with the appended CT07 DTB (branch ct07-go-arm64), built from
 # https://github.com/nomorecoolnicknames/android_kernel_ctyon_ct07
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/kernel
+# Sources only for the UAPI headers (vendor/lineage generated_kernel_includes).
+TARGET_KERNEL_SOURCE := kernel/bird/ct07
+TARGET_FORCE_PREBUILT_KERNEL := true
 
 # Partitions (stock GPT)
 BOARD_BOOTIMAGE_PARTITION_SIZE := 16777216
