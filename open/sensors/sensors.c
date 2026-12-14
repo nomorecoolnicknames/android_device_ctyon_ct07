@@ -190,12 +190,12 @@ static int accel_activate(struct sensors_poll_device_t *dev, int handle,
     }
 
     d->enabled = enabled;
-    if (enabled) {
+    /* Only the window starts again.  The axes and the status stay: the input
+     * core does not repeat a value it has already delivered, also not after the
+     * sensor was off, so whatever is cleared here stays 0 until it changes -
+     * for the status, which is always 3, that is for ever. */
+    if (enabled)
         d->ignore_until = now_ns() + IGNORE_AFTER_ENABLE_NS;
-        d->x = d->y = d->z = 0.0f;
-        d->status = 0;
-        d->driver_ts = 0;
-    }
     ALOGD("Accel ACC enable(%d) done\n", enabled);
 
     return 0;
