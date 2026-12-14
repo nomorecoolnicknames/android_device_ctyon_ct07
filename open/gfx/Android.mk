@@ -9,7 +9,7 @@ LOCAL_MULTILIB := 32
 LOCAL_MODULE_PATH := $(TARGET_OUT_SHARED_LIBRARIES)/hw
 LOCAL_SRC_FILES := src/gralloc/gralloc.c
 LOCAL_C_INCLUDES := $(LOCAL_PATH)/src/include
-LOCAL_HEADER_LIBRARIES := libnativewindow_headers libnativebase_headers
+LOCAL_HEADER_LIBRARIES := libnativewindow_headers libnativebase_headers libarect_headers
 LOCAL_SHARED_LIBRARIES := liblog libcutils libhardware libion_mtk
 LOCAL_CFLAGS := -Wall -Wno-unused-parameter
 include $(BUILD_SHARED_LIBRARY)
@@ -20,7 +20,7 @@ LOCAL_MODULE_TAGS := optional
 LOCAL_MULTILIB := 32
 LOCAL_SRC_FILES := src/ion_mtk/ion_mtk.c
 LOCAL_C_INCLUDES := $(LOCAL_PATH)/src/include
-LOCAL_HEADER_LIBRARIES := libnativewindow_headers libnativebase_headers
+LOCAL_HEADER_LIBRARIES := libnativewindow_headers libnativebase_headers libarect_headers
 LOCAL_SHARED_LIBRARIES := liblog libcutils
 LOCAL_CFLAGS := -Wall -Wno-unused-parameter
 include $(BUILD_SHARED_LIBRARY)
@@ -31,7 +31,7 @@ LOCAL_MODULE_TAGS := optional
 LOCAL_MULTILIB := 32
 LOCAL_SRC_FILES := src/gralloc_extra/gralloc_extra.c
 LOCAL_C_INCLUDES := $(LOCAL_PATH)/src/include
-LOCAL_HEADER_LIBRARIES := libnativewindow_headers libnativebase_headers
+LOCAL_HEADER_LIBRARIES := libnativewindow_headers libnativebase_headers libarect_headers
 LOCAL_SHARED_LIBRARIES := liblog libcutils libhardware libutils
 LOCAL_CFLAGS := -Wall -Wno-unused-parameter
 include $(BUILD_SHARED_LIBRARY)
@@ -51,7 +51,7 @@ LOCAL_MODULE := libui_ext
 LOCAL_MODULE_TAGS := optional
 LOCAL_MULTILIB := 32
 LOCAL_SRC_FILES := src/stubs/ui_ext.c
-LOCAL_HEADER_LIBRARIES := libnativewindow_headers libnativebase_headers
+LOCAL_HEADER_LIBRARIES := libnativewindow_headers libnativebase_headers libarect_headers
 LOCAL_SHARED_LIBRARIES := liblog libutils libcutils
 LOCAL_CFLAGS := -Wall -Wno-unused-parameter
 include $(BUILD_SHARED_LIBRARY)
