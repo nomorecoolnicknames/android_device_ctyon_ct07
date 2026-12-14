@@ -52,6 +52,7 @@ TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/kernel
 # Sources only for the UAPI headers (vendor/lineage generated_kernel_includes).
 TARGET_KERNEL_SOURCE := kernel/bird/ct07
 TARGET_FORCE_PREBUILT_KERNEL := true
+TARGET_KERNEL_CONFIG := ct07_go_defconfig
 
 # Partitions (stock GPT)
 BOARD_BOOTIMAGE_PARTITION_SIZE := 16777216
