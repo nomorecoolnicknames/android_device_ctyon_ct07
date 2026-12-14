@@ -25,8 +25,11 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/rootdir/recovery.fstab:recovery/root/fstab.mt6735
 
 # USB: MTP and adb; adbd uses FunctionFS on the legacy android_usb gadget.
+# f_fs of this kernel has no AIO. Android 11 adbd reads aio_compat only in its
+# legacy transport, which ro.adb.nonblocking_ffs=0 selects.
 PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
     persist.sys.usb.config=mtp,adb \
+    ro.adb.nonblocking_ffs=0 \
     sys.usb.ffs.aio_compat=1
 
 # Permissions. No android.hardware.touchscreen: without a touchscreen
