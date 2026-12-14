@@ -45,8 +45,16 @@ on charger
 		chmod 0666 /dev/kmsg
 		write /sys/devices/platform/battery_meter/FG_daemon_log_level 7
     start fuelgauged
-    # Off-mode charging UI: the charger service of init.rc (class charger).
     start servicemanager
+
+# Off-mode charging UI. Android 11 has no charger service of its own
+# (hardware/interfaces/health/2.1/README.md, "Fix /charger symlink").
+service charger /system/bin/charger
+    class charger
+    user system
+    group system graphics input wakelock
+    capabilities SYS_BOOT
+    file /dev/kmsg w
 
 # USB with adb as early as possible: it is the only way to get logs off
 # this phone.
