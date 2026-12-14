@@ -4,3 +4,14 @@ on property:sys.boot_completed=1
     write /sys/block/zram0/comp_algorithm lz4k
     swapon_all /vendor/etc/fstab.mt6735
     write /proc/sys/vm/swappiness 100
+    # Android 11 ignores ro.vendor.qti.sys.fw.bg_apps_limit; the cached
+    # process limit is the activity_manager device_config flag (default 32).
+    exec_background - system system -- /system/bin/device_config put activity_manager max_cached_processes 16
+
+# lmkd pressure source. lmkd uses PSI (/proc/pressure/memory) when the kernel
+# has it and vmpressure otherwise (ro.lmk.use_psi, default true). It starts
+# before persistent properties are loaded, so the forced choice is applied
+# through a reinit. Switch: setprop persist.ct07.lmk_psi 0, then reboot.
+on property:persist.ct07.lmk_psi=0
+    setprop ro.lmk.use_psi false
+    setprop lmkd.reinit 1

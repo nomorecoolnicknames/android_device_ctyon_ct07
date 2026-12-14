@@ -84,7 +84,8 @@ DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
 
 # lmkd: under critical pressure kill only adj > 100, so the foreground app
 # and visible/perceptible services (VPN, music) survive; the kernel OOM
-# killer is the last resort.
+# killer is the last resort. ro.lmk.medium/critical apply to the vmpressure
+# mode; with PSI (ct07-lowram.rc) lmkd uses the low-RAM PSI defaults.
 PRODUCT_PROPERTY_OVERRIDES += ro.lmk.critical=101
 
 # Memory: zram swap after boot
@@ -223,7 +224,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.opengles.version=196608 \
     ro.hardware.egl=mali
 
-# Android Go process limits: max_starting_bg stays at the low-RAM default
-# (1, ActiveServices); at most 16 cached and empty processes.
+# dex2oat for app installs and background dexopt: two threads instead of
+# one per core, each thread holds its own working set.
 PRODUCT_PROPERTY_OVERRIDES += \
-    ro.vendor.qti.sys.fw.bg_apps_limit=16
+    dalvik.vm.dex2oat-threads=2
