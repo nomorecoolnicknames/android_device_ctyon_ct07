@@ -81,7 +81,7 @@
     <!-- GNSS runs in system_server (device.mk), no service. -->
     <hal format="hidl">
         <name>android.hardware.gnss</name>
-        <transport>passthrough</transport>
+        <transport arch="32">passthrough</transport>
         <version>1.0</version>
         <interface>
             <name>IGnss</name>
@@ -108,7 +108,7 @@
     </hal>
     <hal format="hidl">
         <name>android.hardware.graphics.mapper</name>
-        <transport>passthrough</transport>
+        <transport arch="32">passthrough</transport>
         <version>2.0</version>
         <interface>
             <name>IMapper</name>
