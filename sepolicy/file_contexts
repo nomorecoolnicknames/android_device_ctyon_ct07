@@ -4,3 +4,8 @@
 # Display manager and command queue: used by the composer and SurfaceFlinger.
 /dev/mtk_disp_mgr       u:object_r:graphics_device:s0
 /dev/mtk_cmdq           u:object_r:graphics_device:s0
+# Mount points in the root image (BOARD_ROOT_EXTRA_FOLDERS): building system.img
+# fails on a directory without a label.
+/nvdata                 u:object_r:rootfs:s0
+/protect_f              u:object_r:rootfs:s0
+/protect_s              u:object_r:rootfs:s0
