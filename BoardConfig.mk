@@ -65,6 +65,10 @@ BOARD_CACHEIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4
 AB_OTA_UPDATER := false
 
+# Mount points of fstab.mt6735 entries. On Android 11 the root is the
+# read-only system image, so init cannot create them at boot.
+BOARD_ROOT_EXTRA_FOLDERS := protect_f protect_s nvdata
+
 # Recovery
 TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/rootdir/recovery.fstab
 TARGET_RECOVERY_PIXEL_FORMAT := RGB_565

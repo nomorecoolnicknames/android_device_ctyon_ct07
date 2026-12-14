@@ -8,15 +8,20 @@ PRODUCT_AAPT_CONFIG := normal ldpi
 PRODUCT_AAPT_PREF_CONFIG := ldpi
 PRODUCT_CHARACTERISTICS := default
 
-# Ramdisk
+# Boot files. On Android 11 the first-stage init mounts /system from the
+# fstab in the kernel DT and switches root to it, so the ramdisk is gone by
+# the time the second stage reads these. root/ would still end up in the
+# system image root, but /vendor/etc/init/hw is where init.rc imports
+# init.${ro.hardware}.rc from, /vendor/etc is where fs_mgr and vold look for
+# fstab.${ro.hardware}, and /vendor/ueventd.rc is read by ueventd.
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/rootdir/fstab.mt6735:root/fstab.mt6735 \
-    $(LOCAL_PATH)/rootdir/init.mt6735.rc:root/init.mt6735.rc \
-    $(LOCAL_PATH)/rootdir/init.project.rc:root/init.project.rc \
-    $(LOCAL_PATH)/rootdir/init.modem.rc:root/init.modem.rc \
-    $(LOCAL_PATH)/rootdir/init.mt6735.usb.rc:root/init.mt6735.usb.rc \
-    $(LOCAL_PATH)/rootdir/init.ct07.rc:root/init.ct07.rc \
-    $(LOCAL_PATH)/rootdir/ueventd.mt6735.rc:root/ueventd.mt6735.rc \
+    $(LOCAL_PATH)/rootdir/fstab.mt6735:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.mt6735 \
+    $(LOCAL_PATH)/rootdir/init.mt6735.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.mt6735.rc \
+    $(LOCAL_PATH)/rootdir/init.project.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.project.rc \
+    $(LOCAL_PATH)/rootdir/init.modem.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.modem.rc \
+    $(LOCAL_PATH)/rootdir/init.mt6735.usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.mt6735.usb.rc \
+    $(LOCAL_PATH)/rootdir/init.ct07.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.ct07.rc \
+    $(LOCAL_PATH)/rootdir/ueventd.mt6735.rc:$(TARGET_COPY_OUT_VENDOR)/ueventd.rc \
     $(LOCAL_PATH)/rootdir/recovery.fstab:recovery/root/fstab.mt6735
 
 # USB: MTP and adb; adbd uses FunctionFS on the legacy android_usb gadget.

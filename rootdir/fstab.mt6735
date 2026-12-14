@@ -7,8 +7,9 @@
 #   p13 secro   p14 keystore p15 tee1   p16 tee2     p17 frp    p18 nvdata
 #   p19 metadata p20 system p21 cache   p22 userdata p23 flashinfo
 #
-# No /system line: first-stage init mounts it from the fstab in the kernel DT,
-# and a second mount of the same filesystem fails with EBUSY.
+# No /system line: first-stage init mounts it from the android,fstab node in
+# the kernel DT and switches root to it (init/first_stage_mount.cpp); this
+# file is only read by the second stage (mount_all, swapon_all) and vold.
 
 /dev/block/mmcblk0p22 /data ext4 noatime,nosuid,nodev,noauto_da_alloc,discard wait,check,resize,encryptable=/dev/block/mmcblk0p19
 /dev/block/mmcblk0p21 /cache ext4 noatime,nosuid,nodev,noauto_da_alloc,discard wait,check
@@ -35,5 +36,6 @@
 /dev/block/mmcblk0p15 /tee1 emmc defaults defaults
 /dev/block/mmcblk0p16 /tee2 emmc defaults defaults
 
-# 384 MB zram swap, enabled after boot by ct07-lowram.rc
-/dev/block/zram0                                            none        swap    defaults    zramsize=402653184
+# 384 MB zram swap, enabled after boot by ct07-lowram.rc. One compression
+# stream per core: with a single stream every core that swaps waits for it.
+/dev/block/zram0                                            none        swap    defaults    zramsize=402653184,max_comp_streams=4

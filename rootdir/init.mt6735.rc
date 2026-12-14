@@ -1,8 +1,8 @@
 # MTK platform .rc configure
 
-import init.project.rc
-import init.modem.rc
-import /init.ct07.rc
+import /vendor/etc/init/hw/init.project.rc
+import /vendor/etc/init/hw/init.modem.rc
+import /vendor/etc/init/hw/init.ct07.rc
 # *** DO NOT import the new rc file after this line ***
 
 on early-init
@@ -16,16 +16,8 @@ on init
     # if primary storage is physical, set ro.vold.primary_physical to 1
     # setprop ro.vold.primary_physical 1
 
-# Temp Backward compatibility
-    mkdir /protect_f 0771 system system
-    mkdir /protect_s 0771 system system
-    #create mountpoint for persist partition
-    mkdir /persist 0771 system system
-#Create nvdata mount point
-    mkdir /nvdata 0771 system system
-# Create CIP mount point
-    mkdir /custom
-
+    # The mount points /protect_f, /protect_s and /nvdata are in the
+    # read-only system image root (BOARD_ROOT_EXTRA_FOLDERS).
     mkdir /mnt/cd-rom 0000 system system
 
 # change lk_env permission
@@ -50,7 +42,6 @@ on property:persist.mediatek.fg.log.enable=1
     write /proc/sys/kernel/printk 8
 
 on charger
-    mount ext4 /dev/block/mmcblk0p20 /system ro wait
 		chmod 0666 /dev/kmsg
 		write /sys/devices/platform/battery_meter/FG_daemon_log_level 7
     start fuelgauged
@@ -65,9 +56,8 @@ on init
 
 on fs
     write /proc/bootprof "INIT:Mount_START"
-    # For kernels without the first-stage fstab in the DT (EBUSY otherwise).
-    mount ext4 /dev/block/mmcblk0p20 /system ro wait
-    mount_all /fstab.mt6735
+    # /system is the root, mounted by the first stage from the kernel DT.
+    mount_all /vendor/etc/fstab.mt6735
     write /proc/bootprof "INIT:Mount_END"
 
 on fs
@@ -104,9 +94,6 @@ on post-fs
     chmod 0770 /protect_s
 
 on post-fs-data
-    chown system system /persist
-    chmod 0771 /persist
-
     # create basic filesystem structure
     # mkdir /data/nvram 2770 root system
     # We chown/chmod /nvdata again so because mount is run as root + defaults
