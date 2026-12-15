@@ -2,7 +2,7 @@
 # and its blobs are left out of the image (vendor/ctyon/ct07/ct07-vendor.mk).
 # Empty means an all-stock image. Enable parts one at a time when testing:
 #   CT07_OPEN_PARTS="lights sensors" mka bacon
-# Known parts: lights sensors conn modem mdinit nvram gfx hwc
+# Known parts: lights sensors conn modem mdinit nvram gfx hwc audio
 # mdinit is not ready for a phone with a SIM: it leaves out the SIM slot setup
 # at boot, the time sync answer and has an unverified modem reset.
 CT07_OPEN_PARTS ?=
@@ -23,6 +23,9 @@ CT07_OPEN_gfx_PACKAGES     := gralloc.mt6737t libion_mtk libgralloc_extra memtra
 CT07_OPEN_gfx_FILES        := lib/hw/gralloc.mt6737t.so lib/libion_mtk.so lib/libgralloc_extra.so lib/hw/memtrack.mt6737t.so lib/libui_ext.so lib/libged.so lib/libgpu_aux.so
 CT07_OPEN_hwc_PACKAGES     := hwcomposer.mt6737t
 CT07_OPEN_hwc_FILES        := lib/hw/hwcomposer.mt6737t.so
+
+CT07_OPEN_audio_PACKAGES   := audio.primary.mt6737t
+CT07_OPEN_audio_FILES      := lib/hw/audio.primary.mt6737t.so
 
 CT07_OPEN_PACKAGES := $(foreach p,$(CT07_OPEN_PARTS),$(CT07_OPEN_$(p)_PACKAGES))
 CT07_OPEN_FILES    := $(foreach p,$(CT07_OPEN_PARTS),$(CT07_OPEN_$(p)_FILES))
