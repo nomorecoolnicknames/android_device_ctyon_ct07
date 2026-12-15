@@ -132,6 +132,12 @@ bool NVM_GetBackupFileNum(unsigned int *iAPBackupFileNum, unsigned short *iMDBac
 bool NVM_AddBackupNum(unsigned int iModifiedFileNum, int iSrc);
 bool NVM_AddBackupFileNum(unsigned int iLid);
 bool NVM_RestoreFromFiles_OneFile(int file_lid, const char *filename);
+/* libnvram.so:0x61c0.  Exported by the stock library, called by nothing in the
+ * system tree.  Its two arguments are passed on unchanged to
+ * NVM_RestoreFromFiles_OneFile in the stock code; their meaning is not decoded,
+ * and this replacement forwards neither (it refuses the restore anyway).
+ * Implemented as far as it can be measured - see src/libnvram/nvram_misc.c. */
+int NVM_CheckData_OneFile(void *arg0, void *arg1);
 bool NVM_RestoreFromBinRegion_OneFile(int file_lid, const char *filename);
 
 bool NVM_HistoryLog(unsigned int level, const char *func, unsigned int line, const char *log);

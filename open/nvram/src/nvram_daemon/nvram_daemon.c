@@ -65,11 +65,21 @@ extern int alsps_set_threshold(int handle, void *record);
 
 /* AP_CFG_RDCL_FILE_AUXADC_LID record: nine slopes, nine offsets and one
  * "calibrated" flag, 76 bytes.  The blob keeps this template in .data at
- * 0x6054 and copies it in at 0x47ac; the numbers are from those bytes. */
+ * 0x6054 and copies it in at 0x47ac.  Those 76 bytes are
+ *   e8030000 x9  then 00000000 x10,
+ * i.e. nine 1000s and nineteen zeroes: the last word is zero, not a flag value
+ * - the flag is written into that word at run time (ADC_CALI_FLAG_DEFAULT).
+ *
+ * The name matters as much as the numbers: this object has the same name as
+ * the AUXADC default in libcustom_nvram, both are exported, and the record the
+ * library writes on a first boot came out with this array's last word in it.
+ * Round 3 had 5 here with no evidence for it, and the resulting AUXADC record
+ * in /nvdata was wrong - invisible until the stock daemon was run against the
+ * blob's, which tests/run_daemon.sh now does. */
 int stADCDefualt[19] = {
     1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000,
     0, 0, 0, 0, 0, 0, 0, 0, 0,
-    5
+    0
 };
 
 /* The flag the daemon hands to the driver when the record could not be read.
@@ -316,11 +326,16 @@ static void *bluetooth_thread(void *arg)
         pthread_exit(NULL);
     }
 
+    /* The blob's format string is a wrapped source line and kept the
+     * continuation indent: fifteen spaces before [Radio and before
+     * [TxPWOffset (nvram_daemon .rodata, strings -a line 322).  Reproduced
+     * byte for byte so the two daemons log the same text. */
     NVRAM_LOGD("Read NVRAM: [BDAddr %02x-%02x-%02x-%02x-%02x-%02x]"
                "[Voice %02x %02x][Codec %02x %02x %02x %02x]"
-               "[Radio %02x %02x %02x %02x %02x %02x]"
+               "               [Radio %02x %02x %02x %02x %02x %02x]"
                "[Sleep %02x %02x %02x %02x %02x %02x %02x][BtFTR %02x %02x]"
-               "[TxPWOffset %02x %02x %02x][CoexAdjust %02x %02x %02x %02x %02x %02x]",
+               "               [TxPWOffset %02x %02x %02x]"
+               "[CoexAdjust %02x %02x %02x %02x %02x %02x]",
                rec.bdaddr[0], rec.bdaddr[1], rec.bdaddr[2], rec.bdaddr[3],
                rec.bdaddr[4], rec.bdaddr[5],
                rec.voice[0], rec.voice[1],
@@ -387,7 +402,13 @@ static void *sensor_thread(const char *what, int *handle,
     /* The blob ignores the return value and looks at the handle only. */
     open_fn(handle);
     if (*handle < 0) {
-        NVRAM_LOGD("null %s file handle pointer: %p!", what, (void *)*handle);
+        /* gsensor and alsps print %p, gyroscope prints %d - measured:
+         * "null gyroscope file handle pointer: %d!" in the blob's rodata. */
+        if (strcmp(what, "gyroscope") == 0)
+            NVRAM_LOGD("null %s file handle pointer: %d!", what, *handle);
+        else
+            NVRAM_LOGD("null %s file handle pointer: %p!", what,
+                       (void *)*handle);
         NVRAM_LOGD("stop due to err");
         goto out;
     }

@@ -31,6 +31,15 @@ extern "C" {
 #define CT07_FMT_YUV420_888 0x23
 #define CT07_FMT_NV21 0x11
 #define CT07_FMT_YUYV 0x10c
+/* HAL_PIXEL_FORMAT_YCBCR_422_I (20) and MTK's I420_DI (0x10d) take the same
+ * geometry block as YUYV in the stock blob (.text:0x2eb0 for 20, 0x10c and
+ * 0x10d alike). 20 is what the format rewrite below produces for a
+ * camera-only IMPLEMENTATION_DEFINED buffer. */
+#define CT07_FMT_YCbCr_422_I 0x14
+#define CT07_FMT_I420_DI 0x10d
+/* HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED: the allocator picks the real
+ * format from the usage (.text:0x2b12-0x2b7a). */
+#define CT07_FMT_IMPLEMENTATION_DEFINED 0x22
 #define CT07_FMT_NV12_BLK 0x7f000001
 #define CT07_FMT_YUV_PRIVATE 0x32315679
 /* Third YUV format the stock lock_ycbcr knows (gralloc.mt6737t.so .text:0x2582
@@ -82,19 +91,29 @@ typedef struct ct07_private_handle {
     int map_flags;    /* 88 : 0x40000000 when mapped, 0 when not mapped */
     int lock_usage;   /* 92 : usage & 0xf0 of the last lock/lock_ycbcr */
     int pid;          /* 96 : getpid() of the allocating process */
-    int flag_100;     /* 100: always 1 */
+    int flag_100;     /* 100: 1, or 2/3/4 when usage carries 0x20000000/
+                       * 0x10000000/both (.text:0x347c) */
     int reserved_104; /* 104: always 0 */
     int reserved_108; /* 108..115: always 0 */
     int offset;       /* 112: added to the mmap result to get base, 0 here */
     int reserved_116;
     int vstride;      /* 120: vertical stride, GRALLOC_EXTRA_GET_VERTICAL_STRIDE */
-    int size_2;       /* 124: same value as size, GRALLOC_EXTRA_GET_ALLOC_SIZE */
+    int size_2;       /* 124: the geometry size, GRALLOC_EXTRA_GET_ALLOC_SIZE.
+                       * Same as `size` except for a NULL_BUFFER, where size is
+                       * the 0x400 the allocation was made with and this one is
+                       * what the format computed (.text:0x343c, 0x34b6) */
     int secure_handle;/* 128: GRALLOC_EXTRA_GET_SECURE_HANDLE, 0 unless secure */
     int reserved_132; /* 132..139: always 0 */
     int reserved_136;
     int reserved_140;
-    int reserved_144; /* 144, 148: always 0 */
-    int reserved_148;
+    /* 144, 148: the second strides of a camera-orientation buffer. The stock
+     * blob writes align16(w) and align32(h) there for a 422-family buffer with
+     * GRALLOC_USAGE_CAMERA_ORIENTATION and 0 otherwise (.text:0x3436-0x343a
+     * zeroes them on the normal path, 0x34ba/0x34be store the two values on the
+     * orientation path); GRALLOC_EXTRA_GET_BYTE_2ND_STRIDE and
+     * _VERTICAL_2ND_STRIDE read them (0x4adc, 0x4ae2). */
+    int vertical_2nd_stride; /* 144: align16(w) of an orientation buffer */
+    int byte_2nd_stride;     /* 148: align32(h) of an orientation buffer */
 } ct07_private_handle_t;
 
 #define CT07_HANDLE_SIZE 152
@@ -181,6 +200,12 @@ typedef struct ct07_sf_info {
     int32_t status2;
     int32_t videobuffer_status;
 } ct07_sf_info_t;
+
+/* The first word of the sf_info structure perform(100) accepts: the blob
+ * compares in[0] with this literal (gralloc.mt6737t.so .text:0x4c98, compared
+ * at 0x4be0) and answers -5 for anything else before it looks at the buffer.
+ * Who writes it when a caller builds the structure is unknown; see AUDIT.md. */
+#define CT07_GE_SF_INFO_MAGIC 0xfee1900du
 
 typedef struct ct07_buffer_info {
     int width;

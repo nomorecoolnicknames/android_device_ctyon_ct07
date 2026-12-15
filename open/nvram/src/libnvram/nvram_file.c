@@ -76,10 +76,19 @@ static bool write_file_atomic(const char *path, const void *buf, size_t len,
         }
         done += (size_t)w;
     }
-    if (have_owner && fchown(fd, uid, gid) != 0)
-        NVRAM_LOGD("write_file_atomic: fchown %s: %s", tmp, strerror(errno));
-    if (fchmod(fd, mode) != 0)
-        NVRAM_LOGD("write_file_atomic: fchmod %s: %s", tmp, strerror(errno));
+    /* A file being replaced keeps its own mode and owner.  A new file gets the
+     * mode open() made, i.e. the caller's mode minus the umask: that is what
+     * the blob's own writers do, measured - under umask 022 its
+     * NVM_ResetFileToDefault leaves a record 0640 and NVM_GenerateFileVer
+     * leaves the version file 0644, where this tree used to force 0660 and
+     * 0664.  The blob's *other* creator, NVM_GetFileDesc, does force 0660; that
+     * caller chmods after creating (see nvram_core.c). */
+    if (have_owner) {
+        if (fchown(fd, uid, gid) != 0)
+            NVRAM_LOGD("write_file_atomic: fchown %s: %s", tmp, strerror(errno));
+        if (fchmod(fd, mode) != 0)
+            NVRAM_LOGD("write_file_atomic: fchmod %s: %s", tmp, strerror(errno));
+    }
     if (fsync(fd) != 0) {
         NVRAM_LOGD("write_file_atomic: fsync %s: %s", tmp, strerror(errno));
         close(fd);
@@ -275,8 +284,10 @@ bool NVM_CheckFileSize(int iRealFileLid, const TCFG_FILE *pCfgFileTable)
         return true;
     }
     if (stat(pCfgFileTable->cFileName, &st) != 0) {
+        /* Measured: a missing record is a failed size check, which is what
+         * makes NVM_ProtectDataFile recreate it (tests/last-run/misc.flags.*). */
         NVRAM_LOGD("NVM_CheckFileSize:stat Fail!!!");
-        return true;
+        return false;
     }
     expected = (long long)pCfgFileTable->i4RecSize * pCfgFileTable->i4RecNum;
     NVRAM_LOGD("NVM_CheckFileSize:stat_size:%lld,size in table:%d",
@@ -373,6 +384,11 @@ bool NVM_ResetFileToDefault(int file_lid)
         NVRAM_LOGD("NVM_ResetFileToDefault : write failed, file left as it was");
         return false;
     }
+    /* The record now holds the table's version, so the version file says so:
+     * the blob's NVM_ResetFileToDefault leaves a version file behind even when
+     * nothing else asked for one (tests/last-run/misc.flags.stock.out, where
+     * NVM_ProtectDataFile's repair is what creates the record). */
+    (void)NVM_UpdateFileVerNo(file_lid, 2 /* VerAdd */);
     NVRAM_LOGD("NVM_ResetFileToDefault Success!!");
     return true;
 }
@@ -421,6 +437,17 @@ bool NVM_ResetFileToDefault(int file_lid)
 static const char *ver_file_path(void)
 {
     return g_akCFG_File[iFileVerInfoLID].cFileName;
+}
+
+/* How many LIDs the record table has.  NOT g_i4MaxNvRamLid: that one is only
+ * set at the end of a successful NVM_Init, and the stock library still writes
+ * the whole version file when NVM_Init failed.  Measured: the daemon run with
+ * no /data/nvram/fstab.mt6735 on both sides - NVM_Init answers -1, the stock
+ * library writes all 74 records plus the magic, this tree wrote the magic
+ * alone (tests/run_daemon.sh, scenario nofstab). */
+static int table_lid_count(void)
+{
+    return g_i4CFG_File_Count + g_i4CFG_File_Custom_Count;
 }
 
 static const char *base_name(const char *path)
@@ -522,7 +549,7 @@ static bool ver_read_version(int file_lid, char *ver)
             found = true;
         }
     } else if (len >= (long)(file_lid + 1) * FILEVERLENGTH &&
-               len == (long)g_i4MaxNvRamLid * FILEVERLENGTH) {
+               len == (long)table_lid_count() * FILEVERLENGTH) {
         /* The 4-byte shape: one version number per LID, in table order. */
         memcpy(ver, d + (long)file_lid * FILEVERLENGTH, FILEVERLENGTH);
         found = true;
@@ -537,18 +564,22 @@ static bool ver_read_version(int file_lid, char *ver)
  * leaves the previous version file in place. */
 static bool ver_file_write(void)
 {
-    int nrec = 1 + g_i4MaxNvRamLid;
+    int nrec = 1 + table_lid_count();
     long total = (long)nrec * VER_RECO_SIZE;
     unsigned char *buf = calloc(1, (size_t)total);
     if (buf == NULL)
         return false;
 
+    /* The stock string has the trailing space of a wrapped source line:
+     * "Create/Open the file of %s " (libnvram.so .rodata 0xc533), printed by
+     * NVM_GenerateFileVer just before it opens the file for writing. */
+    NVRAM_LOGD("Create/Open the file of %s ", ver_file_path());
     snprintf((char *)buf, FILENAMELENGTH, "%s", VER_RECO_MAGIC);
     const TCFG_FILE *first = NVM_GetCfgFileTable(iFileVerInfoLID);
     if (first)
         memcpy(buf + FILENAMELENGTH, first->cFileVer, FILEVERLENGTH);
 
-    for (int lid = 0; lid < g_i4MaxNvRamLid; lid++) {
+    for (int lid = 0; lid < table_lid_count(); lid++) {
         const TCFG_FILE *e = NVM_GetCfgFileTable(lid);
         if (e == NULL)
             continue;
@@ -582,7 +613,7 @@ static bool ver_file_set_one(int file_lid, bool blank)
     long len = ver_file_load(&d);
     int form = ver_file_form(d, len);
     if (len < 0 || form == 0 || len % VER_RECO_SIZE != 0 ||
-        (len / VER_RECO_SIZE) != form + g_i4MaxNvRamLid) {
+        (len / VER_RECO_SIZE) != form + table_lid_count()) {
         free(d);
         /* No usable file: write the whole thing, as the stock code does when
          * the version file is absent. */
@@ -592,7 +623,7 @@ static bool ver_file_set_one(int file_lid, bool blank)
         return ok;
     }
     /* Rebuild it in the header-1 shape, keeping the versions it records. */
-    int nrec = g_i4MaxNvRamLid;
+    int nrec = table_lid_count();
     unsigned char *out = calloc(1, (size_t)(1 + nrec) * VER_RECO_SIZE);
     if (out == NULL) {
         free(d);
@@ -640,16 +671,16 @@ F_INFO NVM_ReadFileVerInfo(int file_lid)
         NVRAM_LOGD("Error NVM_ReadFileVerInfo Open version file fail");
         return info;
     }
+    /* cFileName is the table's cFileName unchanged - the full path, not the
+     * base name.  Measured on the blob: NVM_ReadFileVerInfo(1) fills
+     * "/data/nvram/APCFG/APRDEB/BT_Addr" (tests/last-run/misc.flags.stock.out),
+     * and lib/libwifitest.so is a caller that opens what it gets back. */
     char ver[FILEVERLENGTH];
-    if (ver_read_version(file_lid, ver)) {
+    if (ver_read_version(file_lid, ver))
         memcpy(info.cFileVer, ver, FILEVERLENGTH);
-        snprintf(info.cFileName, sizeof info.cFileName, "%s",
-                 base_name(e->cFileName));
-    } else {
+    else
         memcpy(info.cFileVer, e->cFileVer, FILEVERLENGTH);
-        snprintf(info.cFileName, sizeof info.cFileName, "%s",
-                 base_name(e->cFileName));
-    }
+    snprintf(info.cFileName, sizeof info.cFileName, "%s", e->cFileName);
     info.i4RecSize = e->i4RecSize;
     info.i4RecNum = e->i4RecNum;
     info.i4MaxFileLid = g_i4MaxNvRamLid;
@@ -690,11 +721,29 @@ bool NVM_UpdateFileVerNo(int file_lid, int UpdateFlag)
         NVRAM_LOGD("NVM_UpdateFileVerNo find target file fail: %d", file_lid);
         return false;
     }
+    /* Updating or deleting a record in the version file needs the version file:
+     * with none present the blob answers false and writes nothing for flags 0
+     * and 1 (tests/last-run/misc.version.stock.out).  Flag 2 - VerAdd, used when
+     * a record file is created - is the one that creates it, which is how the
+     * blob leaves a version file behind after GetFileDesc made a record. */
+    struct stat st;
+    if (UpdateFlag != 2 &&
+        (stat(ver_file_path(), &st) != 0 || !S_ISREG(st.st_mode))) {
+        NVRAM_LOGD("NVM_UpdateFileVerNo: no version file, nothing to update");
+        return false;
+    }
     bool ok = false;
     switch (UpdateFlag) {
     case 0: /* VerUpdate: the record is there, rewrite the whole file */
     case 2: /* VerAdd: a new record, the whole file is written from the table */
         ok = NVM_GenerateFileVer(true);
+        /* The file that this path leaves behind is 0664, while the one
+         * NVM_GenerateFileVer creates on its own is 0644 (umask applied):
+         * measured, boot against flags in tests/last-run/misc.*.files.  The
+         * 0664 is the mode the blob's chmod in this path gives it. */
+        if (ok && chmod(ver_file_path(), 0664) != 0)
+            NVRAM_LOGD("NVM_UpdateFileVerNo: chmod %s: %s", ver_file_path(),
+                       strerror(errno));
         break;
     case 1: /* VerDel: drop the version of this record, keep the others */
         ok = ver_file_set_one(file_lid, true);

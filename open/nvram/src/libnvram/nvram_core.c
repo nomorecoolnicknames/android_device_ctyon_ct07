@@ -92,7 +92,16 @@ int open_file_with_dirs(const char *path, int flags, mode_t mode)
 {
     if (nvram_mkdir_for_file(path) != 0)
         return -1;
-    return open(path, flags, mode);
+    int fd = open(path, flags, mode);
+    /* The blob calls umask() and then chmod() here (open_file_with_dirs
+     * 0x22ac and 0x24b6), so a file it creates has exactly the mode it asked
+     * for, umask or not.  Measured: 0660 under a umask of 022
+     * (tests/last-run/misc.state.stock.out). */
+    if (fd >= 0 && (flags & O_CREAT)) {
+        if (fchmod(fd, mode) != 0)
+            NVRAM_LOGD("chmod file failed: %s", path);
+    }
+    return fd;
 }
 
 /* ------------------------------------------------------- table and LIDs */
@@ -267,6 +276,18 @@ int NVM_Init(void)
         nvram_gpt_flag = 0;
     }
 
+    /* The blob asks the backup device for its geometry at start-up and logs
+     * this line (0x2559 NVM_GetDeviceInfo called from the start-up path; the
+     * text is at 0xb..., "[NVRAM]: info nvram_gpt_flag =%d").  It is also the
+     * only thing that opens the raw nvram partition during a plain start-up,
+     * which is why it shows up in the operation log of a run that never
+     * restores anything (tests/run_diff.sh, results/ops.diff). */
+    {
+        struct mtd_info_user probe;
+        if (NVM_GetDeviceInfo(g_NVRAM_BACKUP_DEVICE, &probe))
+            NVRAM_LOGD("info nvram_gpt_flag =%d", nvram_gpt_flag);
+    }
+
     nvram_platform_callback(&platform);
     nvram_platform_log_block = platform.log_block;
     nvram_platform_resv_block = platform.resv_block;
@@ -282,9 +303,12 @@ int NVM_Init(void)
     NVRAM_LOGD("nvram_platform_header_offset: %d", nvram_platform_header_offset);
     NVRAM_LOGD("g_i4CFG_File_Count: %d", g_i4CFG_File_Count);
 
-    /* Touch the backup area once: this is where the stock start-up opens the
-     * raw nvram partition to read the count of files it already holds. */
-    NVM_GetBackupFileNum(&NvRamBlockNum, (unsigned short *)&BinRegionBlockTotalNum);
+    /* The stock start-up stops here: it does not read the backup header.  The
+     * counters NvRamBlockNum and BinRegionBlockTotalNum belong to libfile_op,
+     * which fills them itself inside FileOp_RestoreFromBinRegion ("BinRegion
+     * BlockTotalNum 124 , NvRamBlockNum=123" in the stock daemon's log).
+     * Measured: tests/run_daemon.sh, scenario fresh - the stock log goes from
+     * "g_i4CFG_File_Count: 49" straight to "NVM_Init Max Lid: 74". */
 
     g_i4MaxNvRamLid = g_i4CFG_File_Count + g_i4CFG_File_Custom_Count;
     NVRAM_LOGD("NVM_Init Max Lid: %d", g_i4MaxNvRamLid);
@@ -444,23 +468,49 @@ F_ID NVM_GetFileDesc(int file_lid, int *pRecSize, int *pRecNum, bool IsRead)
 
     int fd = open(entry->cFileName, IsRead ? O_RDONLY : O_RDWR);
     if (fd < 0) {
-        if (access(RESTORE_FLAG_PATH, F_OK) != 0) {
-            NVRAM_LOGD("Create the dir path of %s", entry->cFileName);
-            if (nvram_mkdir_for_file(entry->cFileName) != 0) {
-                NVRAM_LOGD("Fail to create the path: %s", strerror(errno));
-                return id;
-            }
-            if (!NVM_ResetFileToDefault(file_lid)) {
-                NVRAM_LOGD("ResetFileToDefault Failed");
-                return id;
-            }
-        } else {
+        /* The stock decision, at 0x92ce: /data/nvram/RestoreFlag is present
+         * exactly when this tree has been through a bin-region restore, and
+         * that is when the record is fetched from the backup area first.  The
+         * restore is only an attempt: when it fails - the LID is not in
+         * aBackupToBinRegion, the backup area holds nothing for it, or the
+         * checksum of the dump is wrong - the stock code falls through to the
+         * same "create the file from the table defaults" path it takes when
+         * the flag is absent (0x9360 branches to 0x92d6 on a false return).
+         *
+         * Leaving that fallback out was this repository's hole: with a
+         * RestoreFlag present and a record file missing, the old code answered
+         * fd -1 to every caller for ever, and the daemon's threads read from
+         * -1.  The file is missing, so writing the defaults loses nothing;
+         * tests/t_files.c scenario "restoreflag" is the check. */
+        if (access(RESTORE_FLAG_PATH, F_OK) == 0) {
             NVRAM_LOGD("File is not exist, try to restore from binregion!!!");
-            if (!NVM_RestoreFromBinRegion_OneFile(file_lid, NULL)) {
-                NVRAM_LOGD("Restore from binregion failed");
+            if (NVM_RestoreFromBinRegion_OneFile(file_lid, NULL)) {
+                NVRAM_LOGD("successfully restore.");
+                fd = open(entry->cFileName, IsRead ? O_RDONLY : O_RDWR);
+                if (fd < 0) {
+                    NVRAM_LOGD("Fail to open %s", strerror(errno));
+                    return id;
+                }
+                id.iFileDesc = fd;
                 return id;
             }
+            NVRAM_LOGD("Restore from binregion failed, writing the defaults");
         }
+        NVRAM_LOGD("Create the dir path of %s", entry->cFileName);
+        if (nvram_mkdir_for_file(entry->cFileName) != 0) {
+            NVRAM_LOGD("Fail to create the path: %s", strerror(errno));
+            return id;
+        }
+        if (!NVM_ResetFileToDefault(file_lid)) {
+            NVRAM_LOGD("ResetFileToDefault Failed");
+            return id;
+        }
+        /* The record this call creates is 0660 whatever the umask is: the blob
+         * hands out descriptors to files that other processes read, and its
+         * GetFileDesc path leaves 0660 under a umask of 022 where its
+         * ResetFileToDefault path leaves 0640 (tests/last-run/misc.state.*). */
+        if (chmod(entry->cFileName, 0660) != 0)
+            NVRAM_LOGD("chmod %s: %s", entry->cFileName, strerror(errno));
         fd = open(entry->cFileName, IsRead ? O_RDONLY : O_RDWR);
         if (fd < 0) {
             NVRAM_LOGD("Fail to open %s", strerror(errno));
@@ -481,6 +531,8 @@ F_ID NVM_GetFileDesc(int file_lid, int *pRecSize, int *pRecNum, bool IsRead)
             NVRAM_LOGD("ResetFileToDefault Failed");
             return id;
         }
+        if (chmod(entry->cFileName, 0660) != 0)
+            NVRAM_LOGD("chmod %s: %s", entry->cFileName, strerror(errno));
         (void)NVM_UpdateFileVerNo(file_lid, 2 /* VerAdd */);
         fd = open(entry->cFileName, IsRead ? O_RDONLY : O_RDWR);
         if (fd < 0) {

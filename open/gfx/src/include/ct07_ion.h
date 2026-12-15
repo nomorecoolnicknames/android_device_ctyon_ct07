@@ -42,7 +42,12 @@ struct ct07_ion_custom_data {
 #define ION_IOC_CUSTOM _IOWR(ION_IOC_MAGIC, 6, struct ct07_ion_custom_data)
 #define ION_IOC_SYNC _IOWR(ION_IOC_MAGIC, 7, struct ct07_ion_fd_data)
 
-/* heaps: drivers/staging/android/ion/mtk/mtk_ion.h */
+/* heaps: drivers/staging/android/ion/mtk/mtk_ion.h. The masks are bit
+ * positions of the heap id, and the ids this phone registers are 1
+ * (ion_drv.c:619, ION_HEAP_TYPE_SYSTEM_CONTIG), 10 and 11; id 2 (carveout) is
+ * skipped because its base is 0 (ion_drv.c:579-583). A mask that names no
+ * registered heap makes ion_alloc return -ENODEV (ion.c:589-591). */
+#define ION_HEAP_SYSTEM_CONTIG_MASK (1 << 1)
 #define ION_HEAP_MULTIMEDIA_MASK (1 << 10)
 #define ION_HEAP_FB_MASK (1 << 11)
 
@@ -161,21 +166,44 @@ int mt_ion_open(const char *name);
 int ion_alloc_mm(int fd, size_t len, size_t align, unsigned int flags, ion_user_handle_t *handle);
 int ion_alloc_syscontig(int fd, size_t len, size_t align, unsigned int flags,
                         ion_user_handle_t *handle);
-void *ion_mmap(int fd, size_t length, int prot, int flags, int share_fd, off_t offset);
+/*
+ * The stock blob's ion_mmap takes seven arguments with the address second
+ * (.text:0xb08: r1 is the address handed to mmap, r2 the length, r3 the
+ * protection, and flags/share_fd/offset are on the stack; every caller in the
+ * phone tree passes all seven - libcam_utils, libcamdrv, libdpframework,
+ * libvcodec_utility and both OMX codecs). A six-argument version here would
+ * make them map the length they meant as an address.
+ */
+void *ion_mmap(int fd, unsigned char *addr, size_t length, int prot, int flags, int share_fd,
+               off_t offset);
 int ion_munmap(int fd, void *addr, size_t length);
 int ion_share_close(int fd, int share_fd);
 int ion_custom_ioctl(int fd, unsigned int cmd, void *arg);
+/*
+ * ion_cache_sync_flush_all does *not* send ION_SYS_CACHE_SYNC: the blob sends
+ * ION_SYS_DMA_OP with ION_DMA_CACHE_FLUSH_ALL (.text:0xc94-0xcae, sys_cmd 5 in
+ * the word at sp+0 and dma_type 4 at sp+0x10 of the ion_sys_data_t).
+ *
+ * The two *_va helpers take four arguments, the ion client first: .text:0xd50
+ * stores r1 in the va field (sp+8) and r3 in the dma_dir field (sp+0x14), so the
+ * descriptor is r0 and the third argument is not used by the blob at all (it
+ * never writes the size word, and the kernel then flushes whatever the stack
+ * held). This version sends the caller's size instead; see AUDIT.md.
+ */
 int ion_cache_sync_flush_all(int fd);
 int ion_dma_map_area(int fd, ion_user_handle_t handle, int dir);
 int ion_dma_unmap_area(int fd, ion_user_handle_t handle, int dir);
-int ion_dma_map_area_va(void *start, size_t size, int dir);
-int ion_dma_unmap_area_va(void *start, size_t size, int dir);
+int ion_dma_map_area_va(int fd, void *start, size_t size, int dir);
+int ion_dma_unmap_area_va(int fd, void *start, size_t size, int dir);
 
 /* The plain dma-buf client, normally libion.so. It is provided here as well so
  * that the phone does not need the AOSP libion.so, which Android 11 no longer
  * ships. */
 int ion_open(void);
 int ion_close(int fd);
+/* libion.so exports this; it answers 1 for this kernel and 0 for a legacy one,
+ * after one ION_IOC_FREE(handle 0) probe per process (libion.so .text:0x92c) */
+int ion_is_legacy(void);
 int ion_alloc(int fd, size_t len, size_t align, unsigned int heap_mask, unsigned int flags,
               ion_user_handle_t *handle);
 int ion_free(int fd, ion_user_handle_t handle);

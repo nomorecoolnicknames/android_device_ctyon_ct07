@@ -32,6 +32,7 @@ enum fmt_class {
     CLS_RGB16,
     CLS_YUV15,
     CLS_YUYV,
+    CLS_I420DI, /* MTK I420 for deinterlace: stride is the plain width */
     CLS_YUV20,  /* flexible 420: vertical stride is the plain height */
     CLS_YUV20B, /* block layouts: vertical stride is aligned to 32 */
 };
@@ -48,7 +49,10 @@ static enum fmt_class fmt_class(int format) {
     case CT07_FMT_NV21:
         return CLS_YUV15;
     case CT07_FMT_YUYV:
+    case CT07_FMT_YCbCr_422_I:
         return CLS_YUYV;
+    case CT07_FMT_I420_DI:
+        return CLS_I420DI;
     case CT07_FMT_YUV420_888:
         return CLS_YUV20;
     case CT07_FMT_YUV_PRIVATE:
@@ -67,6 +71,8 @@ struct geometry {
     int stride;      /* pixels per line, reported to the caller */
     int byte_stride; /* bytes per line */
     int vstride;     /* vertical stride in the handle */
+    int byte_2nd_stride;     /* handle offsets 144/148, camera orientation only */
+    int vertical_2nd_stride;
     size_t size;     /* ion allocation length */
 };
 
@@ -77,14 +83,52 @@ struct geometry {
  * arithmetic is arbitrary - for example the "+1" line in the YUV sizes, which
  * is one extra line in every YUV allocation of the stock blob.
  */
+/*
+ * HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED (34) and HAL_PIXEL_FORMAT_YCbCr_420_888
+ * (35) do not name a layout: the allocator picks one from the usage. This is
+ * the stock blob's rewrite (.text:0x2b12-0x2b7a, 0x2b48 sub-block for 35) and
+ * it is the path SurfaceFlinger and the camera take, because 34 is what an
+ * opaque graphic buffer asks for.
+ *
+ *   34 + HW_VIDEO_ENCODER                  -> YV12
+ *   34 + (usage & 0x60100) == 0x60100      -> YV12
+ *   34 + (usage & 0x60800) == 0x60800      -> YV12
+ *   34 + (usage & 0x60000) == 0x60000      -> 20 (YCbCr_422_I), the camera
+ *   34 otherwise                           -> 1 (RGBA_8888)
+ *   35 + 0x60100 / 0x60800 / 0x60000       -> YV12
+ *   35 otherwise                           -> 35, unchanged
+ *
+ * 0x10000 is GRALLOC_USAGE_HW_VIDEO_ENCODER, 0x20000 HW_CAMERA_WRITE, 0x40000
+ * HW_CAMERA_READ (hardware/libhardware/include/hardware/gralloc.h), and the
+ * 0x100/0x800 bits are the rest of the camera/video masks the blob tests.
+ */
+static int effective_format(int format, unsigned usage) {
+    if (format == CT07_FMT_IMPLEMENTATION_DEFINED) {
+        if (usage & 0x10000u) return CT07_FMT_YV12;
+        if ((usage & 0x60100u) == 0x60100u) return CT07_FMT_YV12;
+        if ((usage & 0x60800u) == 0x60800u) return CT07_FMT_YV12;
+        if ((usage & 0x60000u) == 0x60000u) return CT07_FMT_YCbCr_422_I;
+        return CT07_FMT_RGBA_8888;
+    }
+    if (format == CT07_FMT_YUV420_888) {
+        if ((usage & 0x60100u) == 0x60100u) return CT07_FMT_YV12;
+        if ((usage & 0x60800u) == 0x60800u) return CT07_FMT_YV12;
+        if ((usage & 0x60000u) == 0x60000u) return CT07_FMT_YV12;
+    }
+    return format;
+}
+
 static int geometry(int w, int h, int format, unsigned usage, struct geometry *g) {
     enum fmt_class cls = fmt_class(format);
     int stride;
 
     if (cls == CLS_UNSUPPORTED) return -EINVAL;
+    g->byte_2nd_stride = 0;
+    g->vertical_2nd_stride = 0;
 
     /* the 420/422 formats need even dimensions in both directions */
-    if ((cls == CLS_YUV15 || cls == CLS_YUYV) && ((w & 1) || (h & 1))) return -EINVAL;
+    if ((cls == CLS_YUV15 || cls == CLS_YUYV || cls == CLS_I420DI) && ((w & 1) || (h & 1)))
+        return -EINVAL;
 
     if (cls == CLS_RGB16 || cls == CLS_YUYV ||
         (cls == CLS_RGB32 && (usage & GRALLOC_USAGE_HW_FB)))
@@ -115,7 +159,36 @@ static int geometry(int w, int h, int format, unsigned usage, struct geometry *g
         g->stride = stride;
         g->byte_stride = stride;
         g->vstride = align_up(h, 16) < 16 ? 16 : align_up(h, 16);
+        g->byte_2nd_stride = 0;
+        g->vertical_2nd_stride = 0;
         g->size = (size_t)(2 * stride + 2) * (g->vstride + 1);
+        /*
+         * A camera-orientation buffer of this family is two planes whose
+         * dimensions are swapped, and the allocation is as large as the bigger
+         * one (.text:0x2eba-0x2f8e): the first plane is
+         * 2*(align32(w)+1)*(align16(h)+1), the second
+         * 2*(align32(h)+1)*(align16(w)+1). The stride stays align32(w) and the
+         * vertical stride align16(h). An odd width or height is refused there
+         * (0x2eba tests bit 0 of w|h), which is the same rule as above.
+         */
+        if (usage & CT07_USAGE_CAMERA_ORIENTATION) {
+            size_t p0 = (size_t)2 * (align_up(w, 32) + 1) * (align_up(h, 16) + 1);
+            size_t p1 = (size_t)2 * (align_up(h, 32) + 1) * (align_up(w, 16) + 1);
+
+            g->size = p0 > p1 ? p0 : p1;
+            /* the two "2nd stride" words the orientation path leaves in the
+             * handle (.text:0x34ba/0x34be) */
+            g->vertical_2nd_stride = align_up(w, 16);
+            g->byte_2nd_stride = align_up(h, 32);
+        }
+        break;
+    case CLS_I420DI:
+        /* .text:0x304a: stride = w, vertical stride = h, and the size is
+         * (3*align64(w)/2) * (align64(h)+1) */
+        g->stride = w;
+        g->byte_stride = w;
+        g->vstride = h;
+        g->size = (size_t)(3 * align_up(w, 64) / 2) * (align_up(h, 64) + 1);
         break;
     case CLS_YUV20:
     case CLS_YUV20B:
@@ -303,25 +376,42 @@ static int gpu_alloc(alloc_device_t *dev, int w, int h, int format, int usage,
     struct ct07_gralloc_module *m = (struct ct07_gralloc_module *)dev->common.module;
     struct geometry g;
     ct07_private_handle_t *handle;
+    size_t alloc_size;
     int ret;
 
     if (!phandle || !pstride) return -EINVAL;
     /* argument checks first: an unknown format is -EINVAL even for a usage the
      * secure path would reject */
+    format = effective_format(format, (unsigned)usage);
     ret = geometry(w, h, format, (unsigned)usage, &g);
     if (ret) return ret;
     if (w <= 0 || h <= 0 || (usage & CT07_USAGE_SECURE)) return -1;
+    /*
+     * GRALLOC_USAGE_NULL_BUFFER is GRALLOC_USAGE_PRIVATE_3 (0x80000000,
+     * vendor/mediatek/libgralloc_extra/include/gralloc_mtk_defs.h:86): the
+     * stock blob allocates a 1 KiB placeholder for it and keeps the geometry
+     * words it computed (.text:0x3440-0x344c, "if (usage < 0) size = 0x400").
+     */
+    alloc_size = g.size;
+    if (usage < 0) alloc_size = 0x400;
 
     ret = ion_client(m);
     if (ret < 0) return -1;
 
-    ret = allocate(m, g.size, (unsigned)usage, &handle);
+    ret = allocate(m, alloc_size, (unsigned)usage, &handle);
     if (ret) return ret;
 
     handle->format = format;
     handle->format_copy = format;
     handle->byte_stride = g.byte_stride;
-    handle->size = (int)g.size;
+    /*
+     * Offset 52 is the length the ion allocation was made with, offset 124 the
+     * size the format geometry computed: they differ only for a NULL_BUFFER
+     * (0x400 against the geometry), which is what the stock blob leaves behind
+     * (.text:0x343c loads the geometry size into the word that ends up at 124
+     * before 0x3448 replaces the allocation length with 0x400).
+     */
+    handle->size = (int)alloc_size;
     handle->width = w;
     handle->height = h;
     handle->width_align = w;
@@ -329,6 +419,27 @@ static int gpu_alloc(alloc_device_t *dev, int w, int h, int format, int usage,
     handle->stride = g.stride;
     handle->vstride = g.vstride;
     handle->size_2 = (int)g.size;
+    handle->vertical_2nd_stride = g.vertical_2nd_stride;
+    handle->byte_2nd_stride = g.byte_2nd_stride;
+    /*
+     * Offset 100 is not a constant: the stock blob writes 1, 2, 3 or 4 there
+     * from usage & 0x30000000 (.text:0x347c-0x34a4), i.e. 2 for a
+     * CAMERA_ORIENTATION buffer, 3 for PRIVATE_0, 4 for both.
+     */
+    switch ((unsigned)usage & 0x30000000u) {
+    case 0x10000000u:
+        handle->flag_100 = 3;
+        break;
+    case 0x20000000u:
+        handle->flag_100 = 2;
+        break;
+    case 0x30000000u:
+        handle->flag_100 = 4;
+        break;
+    default:
+        handle->flag_100 = 1;
+        break;
+    }
 
     *pstride = g.stride;
     *phandle = (buffer_handle_t)handle;
@@ -781,7 +892,12 @@ static int extra_query(void *dev, buffer_handle_t buffer, int attribute, void *o
     int *iout = (int *)out;
 
     (void)dev;
-    if (!h || !out) return -EINVAL;
+    /*
+     * A NULL handle is -5 with a log in the stock dispatcher (0x496c), not
+     * -EINVAL; a NULL output pointer is not checked there at all and would
+     * fault, so it is refused here.
+     */
+    if (!h || !out) return -EIO;
     if (h->magic != CT07_HANDLE_MAGIC) return -EINVAL;
 
     switch (attribute) {
@@ -812,7 +928,10 @@ static int extra_query(void *dev, buffer_handle_t buffer, int attribute, void *o
         *iout = h->vstride;
         return 0;
     case CT07_GE_GET_ALLOC_SIZE:
-        *iout = h->size;
+        /* offset 124, not 52 (.text:0x4a24 reads hnd[0x7c]); the two differ
+         * only for a GRALLOC_USAGE_NULL_BUFFER, where the allocation is 0x400
+         * but the geometry size stays in this word */
+        *iout = h->size_2;
         return 0;
     case CT07_GE_GET_FORMAT:
         *iout = h->format;
@@ -821,12 +940,48 @@ static int extra_query(void *dev, buffer_handle_t buffer, int attribute, void *o
         *iout = h->usage;
         return 0;
     case CT07_GE_GET_VERTICAL_2ND_STRIDE:
-    case CT07_GE_GET_BYTE_2ND_STRIDE:
-        /* the stock answers 0 for both, for every format */
-        *iout = 0;
+        /* 144 and 148: zero for every buffer except a camera-orientation one,
+         * where they hold align16(w) and align32(h) (readers at 0x4adc/0x4ae2).
+         * The second plane of such a buffer is the first one rotated, so its
+         * vertical stride is the aligned width and its byte stride the aligned
+         * height. */
+        *iout = h->vertical_2nd_stride;
         return 0;
-    case CT07_GE_GET_SF_INFO:
-        return sf_info_ioctl(h, ION_MM_GET_SF_BUF_INFO, out) ? -EIO : 0;
+    case CT07_GE_GET_BYTE_2ND_STRIDE:
+        *iout = h->byte_2nd_stride;
+        return 0;
+    case CT07_GE_GET_SF_INFO: {
+        /*
+         * 100 (.text:0x49ca -> gralloc_mtk_private_get_ion_sf_info, 0x4880):
+         * the buffer's sf_info is read and, when its first word is not the
+         * magic, a freshly initialised structure is answered instead -
+         * memset(out, 0, 0x40) in gralloc_extra_sf_init (libgralloc_extra.so
+         * :0x1a88) and the magic word stored at 0x491e. That magic is what
+         * perform(100) checks, so this is where a caller gets it from: the
+         * first word of every `Q attr=100` answer in the phone-like selection
+         * is 0xfee1900d. A failed read is -7, the code get_ion_sf_info returns
+         * both when the module lookup fails (0x48b6) and when the ioctl does
+         * (0x48ec).
+         */
+        ct07_sf_info_t info;
+
+        memset(&info, 0, sizeof(info));
+        if (sf_info_ioctl(h, ION_MM_GET_SF_BUF_INFO, &info)) return -7;
+        if (info.magic != CT07_GE_SF_INFO_MAGIC) {
+            /*
+             * The blob does not just zero the structure: it calls
+             * gralloc_extra_sf_init (0x4916, the library's own entry point),
+             * which memsets the 64 bytes and marks a YUV buffer as BT.601 full
+             * range in `status` (bit 29, gbe 0x1aa6-0x1ad8) - 44 of the 244
+             * round-4 allocations answer 0x20000000 there. Then the magic word
+             * is stored on top (0x491e).
+             */
+            gralloc_extra_sf_init((buffer_handle_t)h, &info);
+            info.magic = CT07_GE_SF_INFO_MAGIC;
+        }
+        memcpy(out, &info, sizeof(info));
+        return 0;
+    }
     case CT07_GE_GET_ION_DEBUG: {
         ct07_ion_mm_data_t data;
         struct ct07_gralloc_module *m = &HAL_MODULE_INFO_SYM;
@@ -843,14 +998,42 @@ static int extra_query(void *dev, buffer_handle_t buffer, int attribute, void *o
         memcpy(o + 4, data.buf_debug_info_param.dbg_name, ION_MM_DBG_NAME_LEN);
         return 0;
     }
-    case CT07_GE_GET_SECURE_HANDLE_HWC: /* 102 */
-        return -EIO;
+    case CT07_GE_GET_SECURE_HANDLE_HWC: { /* 102, .text:0x4aaa */
+        /*
+         * The blob zeroes a 64-byte sf_info, reads the buffer's copy and
+         * answers word 12 (the secure handle of an HWC buffer,
+         * `secure_handle_hwc`) when it is not zero (0x4ad4-0x4ada); when it is,
+         * the answer is -5 (0x4ad6 branches to the `mvn r4,#4` at 0x4b70).
+         * Reading the word is what round 4 added: with query(100) and
+         * perform(100) in front of it a caller can put a value there and get it
+         * back, which no test did before.
+         */
+        ct07_sf_info_t info;
+
+        memset(&info, 0, sizeof(info));
+        if (sf_info_ioctl(h, ION_MM_GET_SF_BUF_INFO, &info)) return -EIO;
+        if (!info.secure_handle_hwc) return -EIO;
+        *iout = (int)info.secure_handle_hwc;
+        return 0;
+    }
     case CT07_GE_GET_ROTATE_INFO: /* 103 */
         return -EIO;
     case CT07_GE_GET_GPU_COMPRESSION_INFO: /* 104 */
         return -EIO;
-    case CT07_GE_GET_ORIENTATION: /* 105 */
-        return -EIO;
+    case CT07_GE_GET_ORIENTATION: { /* 105, .text:0x4ae8 */
+        /*
+         * The blob zeroes a 64-byte sf_info, reads the buffer's copy and takes
+         * bits 3..5 of the second status word: (status2 & 0x38) >> 3, or 0
+         * when that word is zero. It answers 0 in both cases, and 0 even when
+         * the query itself fails.
+         */
+        ct07_sf_info_t info;
+
+        memset(&info, 0, sizeof(info));
+        sf_info_ioctl(h, ION_MM_GET_SF_BUF_INFO, &info);
+        *iout = info.status2 ? (int)(((unsigned)info.status2 & 0x38u) >> 3) : 0;
+        return 0;
+    }
     default:
         return -EIO;
     }
@@ -862,18 +1045,30 @@ static int extra_perform(void *dev, buffer_handle_t buffer, int attribute, void 
     struct ct07_gralloc_module *m = &HAL_MODULE_INFO_SYM;
 
     (void)dev;
-    if (!h) return -EINVAL;
+    /* .text:0x4ce8: a NULL handle is logged and answered -5, the same code as
+     * an unknown attribute (0x4e8c `mvn r0,#4`). */
+    if (!h) return -EIO;
 
     switch (attribute) {
     case CT07_GE_SET_SF_INFO:
-        if (!in) return -EINVAL;
+        /*
+         * .text:0x4be0-0x4c12: the blob compares the first word of the sf_info
+         * structure with 0xfee1900d (the literal at 0x4c98) and answers -5 when
+         * it does not match, before it touches the buffer. Nothing in the
+         * phone tree writes that word except the caller, and no other blob in
+         * the tree contains the constant, so what fills it is unknown; the
+         * check is copied as it stands because it decides the answer.
+         */
+        if (!in) return -EIO;
+        if (((const unsigned *)in)[0] != CT07_GE_SF_INFO_MAGIC) return -EIO;
         return sf_info_ioctl(h, ION_MM_SET_SF_BUF_INFO, in) ? -EIO : 0;
     case CT07_GE_SET_ION_DEBUG: {
-        ct07_buffer_info_t *dummy = in;
         int *o = (int *)in;
-        (void)dummy;
-        if (!in) return -EINVAL;
-        if (ion_client(m) < 0) return -EIO;
+
+        /* .text:0x4d26-0x4da2: the blob looks the module up first, then sends
+         * ION_MM_SET_DEBUG_INFO; any failure is -7, not -5. */
+        if (!in) return -EIO;
+        if (!lookup_module() || ion_client(m) < 0) return -7;
         memset(&data, 0, sizeof(data));
         data.mm_cmd = ION_MM_SET_DEBUG_INFO;
         data.buf_debug_info_param.handle = h->ion_handle;
@@ -882,18 +1077,78 @@ static int extra_perform(void *dev, buffer_handle_t buffer, int attribute, void 
         data.buf_debug_info_param.value3 = (unsigned)o[2];
         data.buf_debug_info_param.value4 = (unsigned)o[3];
         memcpy(data.buf_debug_info_param.dbg_name, o + 4, ION_MM_DBG_NAME_LEN);
-        if (ion_custom_ioctl(m->ion_fd, ION_CMD_MULTIMEDIA, &data)) return -EIO;
+        if (ion_custom_ioctl(m->ion_fd, ION_CMD_MULTIMEDIA, &data)) return -7;
         return 0;
     }
-    case CT07_GE_ALLOC_SECURE_BUFFER_HWC: /* 102: needs the TEE, not available */
-        return -E2BIG;
-    case CT07_GE_FREE_SECURE_BUFFER_HWC: /* 103 */
+    case CT07_GE_ALLOC_SECURE_BUFFER_HWC: {
+        /*
+         * 102 (.text:0x4da8 -> gralloc_mtk_private_alloc_secure_buffer_hwc,
+         * 0x55a4). Before the TEE is asked for anything the blob:
+         *  - requires an ION buffer like 104 does (0x55cc, answers -5 at
+         *    0x55f4 when it is not one);
+         *  - reads the buffer's sf_info (0x5600) and returns the read's code
+         *    when it fails (-7, at 0x5606);
+         *  - answers -6 when the buffer is already secure, which it decides
+         *    from sf_info word 12 and the handle's own secure_handle word
+         *    (0x5608-0x5636, `mvn r0,#5` at 0x5632);
+         *  - otherwise calls gralloc_alloc_sec_buf (0x5644 -> veneer 0x1f10)
+         *    with the allocation length of word 124 and answers -7 when that
+         *    fails (0x566c), and on success stores the handle in both places
+         *    (0x566c-0x568a), sets the sf_info back, and marks the handle with
+         *    heap_flags bit 4 (0x5684-0x568a).
+         *
+         * Only the first three steps exist here: there is no libsec_mem.so and
+         * no TEE, so the last one is the unreachable part; the answers and the
+         * read of every reachable branch are the blob's.
+         */
+        ct07_sf_info_t info;
+
+        if (!(h->fd >= 0 && (h->heap_flags & 0x4))) return -EIO;
+        memset(&info, 0, sizeof(info));
+        if (sf_info_ioctl(h, ION_MM_GET_SF_BUF_INFO, &info)) return -7;
+        if (info.secure_handle_hwc || h->secure_handle) return -6;
+        return -7; /* no TEE: gralloc_alloc_sec_buf cannot succeed here */
+    }
+    case CT07_GE_FREE_SECURE_BUFFER_HWC: /* 103: 0x4db2, always 0 here */
         return 0;
-    case CT07_GE_SET_ORIENTATION: /* 104 */
-        return -E2BIG;
-    case CT07_GE_SET_HDR_INFO: /* 105 */
-        return -E2BIG;
+    case CT07_GE_SET_ORIENTATION: {
+        /*
+         * 104 (.text:0x4dba-0x4e68). Three steps, in the blob's order:
+         *
+         * 1. gralloc_mtk_private_isIonBuffer(h) (0x4dea -> 0x4cc4-0x4cd2):
+         *    h->fd >= 0 ? (h->flags >> 2) & 1 : 0. A handle that is not an ION
+         *    buffer at all - any handle that reached perform(104) from another
+         *    allocator - is answered 1 and no ioctl is issued (0x4df2-0x4e16).
+         * 2. the buffer's sf_info is read and the get's code handed back as it
+         *    stands (0x4e2a-0x4e2e). get_ion_sf_info answers -7 both when the
+         *    private module cannot be looked up (0x48b6) and when the
+         *    MULTIMEDIA ioctl fails (0x48ca-0x48ec), so -7 is the answer here.
+         * 3. on success the orientation of the input goes into bits 3..5 of the
+         *    second status word (0x4e18-0x4e42, r2 = in[0] in 1..6 ? in[0] << 3
+         *    : 0) and - only when that leaves the word different from what was
+         *    read (0x4e56-0x4e5a, `cmp r3,r8; beq`) - the sf_info is written
+         *    back (0x4e64 -> set_ion_sf_info), whose return code the blob
+         *    discards: it answers r5, which is 0 (0x4e68). The status bit
+         *    layout of GRALLOC_EXTRA_SET_ORIENTATION is in
+         *    vendor/mediatek/libgralloc_extra/include/ui/gralloc_extra.h, which
+         *    this tree does not have, so the merged word is not written here:
+         *    the answers and the ioctl sequence match for an unchanged word,
+         *    and a caller that wants a bit set gets no write (AUDIT.md, open).
+         */
+        ct07_sf_info_t info;
+        uint32_t before;
+
+        if (!(h->fd >= 0 && (h->heap_flags & 0x4))) return 1;
+        memset(&info, 0, sizeof(info));
+        if (sf_info_ioctl(h, ION_MM_GET_SF_BUF_INFO, &info)) return -7;
+        before = (uint32_t)info.status2;
+        if (before == (before & ~0x38u)) return 0; /* would not change: no write */
+        (void)sf_info_ioctl(h, ION_MM_SET_SF_BUF_INFO, &info);
+        return 0;
+    }
     default:
+        /* 105 (SET_HDR_INFO) is not in the blob's switch either: it falls out
+         * at 0x4e6c, which logs and answers -5 like any unknown attribute. */
         return -EIO;
     }
 }
