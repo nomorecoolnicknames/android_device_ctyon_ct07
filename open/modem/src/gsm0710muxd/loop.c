@@ -144,6 +144,15 @@ static void handle_command(const unsigned char *data, int len)
 	case MUX_CMD_PSC:
 	case MUX_CMD_FCON:
 	case 0x81:
+		/*
+		 * No flow-control action (this daemon has none, and neither has the
+		 * blob), but they are answered: the blob's dispatch sends all three
+		 * of these to its echo epilogue (0x8250, 0x825e, 0x826a -> 0x9010),
+		 * which clears bit 1 and writes the information field back on DLC 0
+		 * with control 0xef.
+		 */
+		MUX_LOG(4, "handle_command", "Command %d echoed back", cmd);
+		send_command(cmd & ~0x02, data + 1, len - 1);
 		return;
 	default:
 		MUX_LOG(3, "handle_command",
@@ -152,14 +161,40 @@ static void handle_command(const unsigned char *data, int len)
 	}
 }
 
-static void frame_received(int dlci, unsigned char ctrl,
-			   const unsigned char *data, int len)
+/*
+ * Tell the modem to stop (or resume) sending on a channel whose pty has no
+ * room. The stock binary does this from its pty write path: an information
+ * field of {0xe3, 0x05, address, status}, where the status is 0x8f when the
+ * pty is choked and 0x8d when it is free again (bit 1 of 0x8f is the same
+ * flow-control bit the modem uses in its own MSC). Measured on the stock blob
+ * with a channel whose reader does not read: "e3 05 13 8f" when the pty
+ * refused a write and "e3 05 13 8d" after it was drained.
+ */
+static void send_msc_flow(int dlci, int no_frames)
+{
+	unsigned char info[3];
+
+	info[0] = 0x05;
+	info[1] = (unsigned char)(0x03 | (dlci << 2));
+	info[2] = no_frames ? 0x8f : 0x8d;
+	MUX_LOG(5, "extract_frames", "Channel %d %s, telling the modem", dlci,
+		no_frames ? "has not been read" : "is read again");
+	send_command(MUX_CMD_MSC | 0x02, info, sizeof(info));
+}
+
+/*
+ * Hand one received frame to its channel. Returns -1 when the channel cannot
+ * take it right now, in which case the frame stays in the reassembly buffer
+ * and the modem is not read until the channel drains.
+ */
+static int frame_received(int dlci, unsigned char ctrl,
+			  const unsigned char *data, int len)
 {
 	unsigned char type = ctrl & ~MUX_PF;
 	struct muxd_channel *ch;
 
 	if (dlci < 0 || dlci >= GSM0710_MAX_CHANNELS)
-		return;
+		return 0;
 	ch = &muxd_channels[dlci];
 
 	MUX_LOG(7, "extract_frames", "Get a complete frame. ch:%d, ctrl:%d, len:%d",
@@ -180,10 +215,25 @@ static void frame_received(int dlci, unsigned char ctrl,
 				"channel%d needs to be reopened", dlci);
 			break;
 		}
+		if (!pty_can_accept(ch, len)) {
+			if (!ch->flow_stopped) {
+				ch->flow_stopped = 1;
+				send_msc_flow(dlci, 1);
+			}
+			MUX_LOG(5, "extract_frames",
+				"Channel %d has not been read, holding its next frame",
+				dlci);
+			return -1;
+		}
 		MUX_LOG(5, "extract_frames",
 			"Writing %d byte frame received on channel %d to %s", len,
 			dlci, ch->ptsname);
 		pty_write(ch, data, len);
+		if (ch->pending_len > 0 && !ch->flow_stopped) {
+			/* the pty has no room: stop the modem on this channel */
+			ch->flow_stopped = 1;
+			send_msc_flow(dlci, 1);
+		}
 		break;
 	case MUX_SABM:
 		if (!ch->open) {
@@ -248,6 +298,7 @@ static void frame_received(int dlci, unsigned char ctrl,
 		MUX_LOG(4, "extract_frames", "Not an information frame");
 		break;
 	}
+	return 0;
 }
 
 void extract_frames(int budget)
@@ -257,6 +308,8 @@ void extract_frames(int budget)
 
 	(void)budget;
 	consumed = 0;
+	if (mux.rx_blocked)
+		return;
 
 	while (mux.rx_len >= 4) {
 		unsigned char *buf = mux.rx;
@@ -330,7 +383,11 @@ void extract_frames(int budget)
 		}
 
 		mux.frames_in++;
-		frame_received(buf[1] >> 2, buf[2], buf + hdr, len);
+		if (frame_received(buf[1] >> 2, buf[2], buf + hdr, len) < 0) {
+			/* leave the frame where it is; retry when the pty drains */
+			mux.rx_blocked = 1;
+			break;
+		}
 		rx_drop(total);
 		consumed += total;
 		done = 1;
@@ -345,10 +402,28 @@ void extract_frames(int budget)
 	}
 }
 
+/*
+ * Is a channel's pty behind? Then the frame pump is stopped and the modem is
+ * not read: the stock binary blocks in write() there, and its frame pump stops
+ * with it. Nothing may be dropped on the way to the application.
+ */
+static int pty_backpressure(void)
+{
+	int i;
+
+	for (i = 1; i < GSM0710_MAX_CHANNELS; i++) {
+		if (muxd_channels[i].fd >= 0 && muxd_channels[i].pending_len > 0)
+			return 1;
+	}
+	return 0;
+}
+
 static int read_modem(void)
 {
 	int n;
 
+	if (mux.rx_blocked || pty_backpressure())
+		return 0;
 	if (mux.rx_len >= (int)sizeof(mux.rx))
 		return 0;
 	n = read(mux.fd, mux.rx + mux.rx_len, sizeof(mux.rx) - mux.rx_len);
@@ -526,7 +601,8 @@ int muxd_run(void)
 
 		FD_ZERO(&rfds);
 		FD_ZERO(&wfds);
-		if (mux.fd >= 0)
+		/* while a channel's pty is behind, the modem is not read */
+		if (mux.fd >= 0 && !mux.rx_blocked && !pty_backpressure())
 			FD_SET(mux.fd, &rfds);
 		for (i = 0; i < GSM0710_MAX_CHANNELS; i++) {
 			struct muxd_channel *ch = &muxd_channels[i];
@@ -557,8 +633,18 @@ int muxd_run(void)
 
 			if (ch->fd < 0)
 				continue;
-			if (FD_ISSET(ch->fd, &wfds))
+			if (FD_ISSET(ch->fd, &wfds)) {
 				flush_pending(ch);
+				if (ch->pending_len == 0 && ch->flow_stopped) {
+					/* the channel caught up: let the modem send again */
+					ch->flow_stopped = 0;
+					send_msc_flow(ch->number, 0);
+				}
+				if (ch->pending_len == 0 && mux.rx_blocked) {
+					mux.rx_blocked = 0;
+					extract_frames(0);
+				}
+			}
 			if (FD_ISSET(ch->fd, &rfds))
 				pseudo_device_read(ch);
 		}

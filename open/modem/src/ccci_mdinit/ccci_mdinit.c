@@ -26,6 +26,11 @@
 #include <android/log.h>
 int __system_property_get(const char *name, char *value);
 int __system_property_set(const char *name, const char *value);
+/* libnvram.so. The first argument is where the descriptor goes and the LID is
+ * an integer - the prototype round 1 got wrong (spec section 7). */
+int NVM_GetFileDesc(int *fd, int lid, int *size, int *rec_size, char is_read);
+int NVM_CloseFileDesc(int fd);
+int NVM_GetLIDByName(char *name);
 #else
 #define ANDROID_LOG_INFO 4
 #define ANDROID_LOG_ERROR 6
@@ -72,6 +77,55 @@ static const char *const md_monitor_dev[MD_DEV_MAX] = {
 #define CCCI_IOC_MDLOG_BOOT_DATA _IOW(CCCI_IOC_MAGIC, 47, unsigned char[64])
 /* first word of that buffer with no mdlog config file: measured "2" */
 #define MDLOG_BOOT_DATA 2u
+
+/*
+ * The boot-time set-up requests, mt_ccci_common.h:349-372, under the kernel's
+ * own names. Two of the numbers the stock blob uses are easy to mislabel and
+ * were mislabelled in round 2's spec:
+ *   0x40044326 is _IOW('C',38) = CCCI_IOC_UPDATE_SIM_SLOT_CFG, not GET_SIM_TYPE;
+ *   0x4004431d is _IOW('C',29) = CCCI_IOC_SET_MD_IMG_EXIST, and it takes a
+ *   pointer to an array of image types, not a bitmap.
+ */
+#define CCCI_IOC_SIM_SWITCH _IOW(CCCI_IOC_MAGIC, 20, unsigned int)
+#define CCCI_IOC_SIM_SWITCH_TYPE _IOR(CCCI_IOC_MAGIC, 22, unsigned int)
+#define CCCI_IOC_STORE_SIM_MODE _IOW(CCCI_IOC_MAGIC, 23, unsigned int)
+#define CCCI_IOC_RELOAD_MD_TYPE _IO(CCCI_IOC_MAGIC, 25)
+#define CCCI_IOC_UPDATE_SIM_SLOT_CFG _IOW(CCCI_IOC_MAGIC, 38, unsigned int)
+#define CCCI_IOC_GET_CFG_SETTING _IOW(CCCI_IOC_MAGIC, 39, unsigned int)
+
+/*
+ * The IPC port's own requests, mt_ccci_common.h:385-391. All _IO, and the time
+ * ones carry their argument as a value, not as a pointer.
+ */
+#define CCCI_IPC_UPDATE_TIME _IO('P', 4)
+#define CCCI_IPC_WAIT_TIME_UPDATE _IO('P', 5)
+#define CCCI_IPC_UPDATE_TIMEZONE _IO('P', 6)
+
+#define CCCI_CFG_DIR "/data/ccci_cfg"
+#define CCCI_SETTING_FILE "/data/ccci_cfg/settings"
+#define CCCI_TIMEZONE_FILE "/data/ccci_cfg/timezone"
+#define MTK_SSW_MODE_NODE "/sys/mtk_ssw/mode"
+#define BOOT_MODE_NODE "/sys/class/BOOT/BOOT/boot/boot_mode"
+#define IPC_TIME_DEV "/dev/ccci_ipc_5"
+
+/* ccci_support.h:7 - what CCCI_IOC_GET_CFG_SETTING copies out. */
+struct ccci_setting {
+	int sim_mode;
+	int slot1_mode;
+	int slot2_mode;
+};
+
+/* mt_ccci_common.h:38-54: the loader's image numbers, and how many there are. */
+#define MAX_IMG_NUM 13
+enum {
+	MD_IMG_2G = 1,
+	MD_IMG_3G,
+	MD_IMG_WG,
+	MD_IMG_TG,
+	MD_IMG_LWG,
+	MD_IMG_LTG,
+	MD_IMG_SGLTE,
+};
 
 /* mt_ccci_common.h:622 */
 #define CCCI_MD_MSG_BOOT_READY 0xFAF50001u
@@ -143,6 +197,7 @@ static const char *status_name(int st)
 
 static int g_md;
 static int g_status;
+static int g_evdo_dt_support;
 static time_t g_bootup_time;
 static char g_tag[24];
 static int g_mon_fd = -1;
@@ -255,49 +310,63 @@ static int kcfg_value(const char *key, int def)
 }
 
 /*
- * The modem images the daemon looks for, in the order the stock blob probes
- * them (FUN_00005714). The value handed to CCCI_IOC_SET_MD_IMG_EXIST is a
- * bitmap; the bits for the two images that exist in the CT07 firmware drop
- * are 5 (lwg) and 6 (ltg), see the spec.
+ * The modem images the daemon probes, in the order of the stock blob's table
+ * (0x13340; 36 bytes per entry, a 32-byte name and the loader number at +0x20)
+ * and of the kernel's own MD_LOAD_TYPE. FUN_0000577c walks that table, builds
+ * the firmware path, and collects the *loader number* of every image it finds
+ * into a zero-filled array; that array is what it hands to
+ * CCCI_IOC_SET_MD_IMG_EXIST (`memset` of 80 bytes at 0x5782, `str.w r6, [r4,
+ * sb, lsl #2]` at 0x5968, the ioctl at 0x59f8).
+ *
+ * Round 2 called this value "img_exist", treated it as a bitmap and invented
+ * bits for the images the firmware drop does not carry. There are no bits: the
+ * entry is the loader number, which is why the lwg image shows 5 and the ltg
+ * image 6 - the same numbers as modem_lwg and modem_ltg in
+ * mt_ccci_common.h:42-43.
  */
 struct md_img {
 	const char *name;
-	unsigned int bits;
+	unsigned int type;
 };
 
 static const struct md_img md_imgs[] = {
-	{ "modem_1_2g_n.img", 0x1 },
-	{ "modem_1_3g_n.img", 0x2 },
-	{ "modem_1_wg_n.img", 0x4 },
-	{ "modem_1_tg_n.img", 0x4 },
-	{ "modem_1_lwg_n.img", 0x5 },
-	{ "modem_1_ltg_n.img", 0x6 },
-	{ "modem_1_sglte_n.img", 0x4 },
+	{ "modem_1_2g_n.img", MD_IMG_2G },
+	{ "modem_1_3g_n.img", MD_IMG_3G },
+	{ "modem_1_wg_n.img", MD_IMG_WG },
+	{ "modem_1_tg_n.img", MD_IMG_TG },
+	{ "modem_1_lwg_n.img", MD_IMG_LWG },
+	{ "modem_1_ltg_n.img", MD_IMG_LTG },
+	{ "modem_1_sglte_n.img", MD_IMG_SGLTE },
 };
 
-static unsigned int probe_md_images(void)
+/*
+ * Fill the array the ioctl gets: 13 words is MAX_IMG_NUM, the width the
+ * kernel's u32 array view implies; the blob's own buffer is 20 words, zeroed
+ * first, with the found entries at the front.
+ */
+static void probe_md_images(unsigned int *found_list, unsigned int *found)
 {
-	unsigned int exist = 0;
 	char path[128];
 	size_t i;
 
+	memset(found_list, 0, MAX_IMG_NUM * sizeof(unsigned int));
+	*found = 0;
 	for (i = 0; i < sizeof(md_imgs) / sizeof(md_imgs[0]); i++) {
 		snprintf(path, sizeof(path), "/custom/etc/firmware/%s",
 			 md_imgs[i].name);
-		if (access(path, F_OK) == 0) {
-			exist |= md_imgs[i].bits;
-			logp(ANDROID_LOG_INFO, "looking for %s...find %s", path,
-			     md_imgs[i].name);
-			continue;
+		if (access(path, F_OK) != 0) {
+			snprintf(path, sizeof(path), "/etc/firmware/%s",
+				 md_imgs[i].name);
+			if (access(path, F_OK) != 0) {
+				logp(ANDROID_LOG_DEBUG, "looking for %s...", path);
+				continue;
+			}
 		}
-		snprintf(path, sizeof(path), "/etc/firmware/%s", md_imgs[i].name);
-		if (access(path, F_OK) == 0) {
-			exist |= md_imgs[i].bits;
-			logp(ANDROID_LOG_INFO, "looking for %s...find %s", path,
-			     md_imgs[i].name);
-		}
+		logp(ANDROID_LOG_INFO, "looking for %s...", path);
+		logp(ANDROID_LOG_INFO, "find %s", path);
+		found_list[*found] = md_imgs[i].type;
+		(*found)++;
 	}
-	return exist;
 }
 
 static int open_monitor(void)
@@ -345,51 +414,27 @@ static int ccci_ioctl(unsigned long req, unsigned int *arg)
 }
 
 /*
- * The time-sync port. The stock blob starts a thread at 0x98a
- * (pthread_create(FUN_00009e40)) that opens /dev/ccci_ipc_5 and answers the
- * modem's CCCI_IPC_UPDATE_TIME{,_W,_ZONE} messages; measured, it does that
- * right after the sim-mode setup and before the mdlog boot data, and on this
- * tree the open fails with ENOENT ("Open ipc port 2 fail"). The port is opened
- * here the same way, but no reply is implemented: the byte layout of the
- * answer is not measured (spec section 8), and this work does not put invented
- * bytes on a modem port. The visible consequence is that the AP clock is not
- * set from the modem.
+ * The two project-config names the stock blob asks for, with the values the
+ * stock libccci_util.so returns for them on this phone
+ * (spec/libccci_util.SPEC.md: BOOTUP_MODE_SLOT1 is "0", BOOTUP_MODE_SLOT2 is
+ * "1", both with return 0). The caller uses the default 1 when the query fails.
+ *
+ * Only reached when /sys/kernel/ccci/kcfg_setting says EVDO_DT_SUPPORT is 1,
+ * which the CT07 project config does not: measured, [EVDO_DT_SUPPORT]:0, so this
+ * branch is not exercised by any test. Written from the blob (0x6c5e..0x6d14)
+ * so that an EVDO_DT port does not silently lose it.
  */
-static void *time_sync_thread(void *arg)
+static int prj_cfg_value(const char *name, int def)
 {
-	struct ccci_header hdr;
-	int fd = (int)(long)arg, n;
+	const char *v = NULL;
 
-	for (;;) {
-		n = (int)read(fd, &hdr, sizeof(hdr));
-		if (n != (int)sizeof(hdr)) {
-			if (n < 0 && errno == EINTR)
-				continue;
-			logp(ANDROID_LOG_ERROR, "ipc read fail ret=%d", n);
-			break;
-		}
-		logp(ANDROID_LOG_INFO, "ipc msg:0x%08x (no reply implemented)",
-		     hdr.data[1]);
-	}
-	close(fd);
-	return NULL;
-}
-
-static void start_time_sync(void)
-{
-	pthread_t th;
-	int fd;
-
-	logp(ANDROID_LOG_INFO, "time_srv_init++");
-	fd = open("/dev/ccci_ipc_5", O_RDWR);
-	if (fd < 0) {
-		logp(ANDROID_LOG_ERROR, "Open ipc port %d fail", 2);
-		return;
-	}
-	if (pthread_create(&th, NULL, time_sync_thread, (void *)(long)fd) == 0)
-		pthread_detach(th);
-	else
-		close(fd);
+	if (!strcmp(name, "BOOTUP_MODE_SLOT1"))
+		v = "0";
+	else if (!strcmp(name, "BOOTUP_MODE_SLOT2"))
+		v = "1";
+	if (v == NULL)
+		return def;
+	return v[0] - '0';
 }
 
 /*
@@ -409,6 +454,376 @@ static void mdlog_boot_data(void)
 	memset(buf, 0, sizeof(buf));
 	buf[0] = (unsigned char)MDLOG_BOOT_DATA;
 	ccci_ioctl(CCCI_IOC_MDLOG_BOOT_DATA, (unsigned int *)buf);
+}
+
+
+/* ---------------------------------------------------------------- settings */
+
+/*
+ * ccci_setting_dump, FUN_00003f3c in the stock blob: one log line for the title
+ * and one per field. Measured text (tests/ccci_mdinit case 01):
+ *   "ccci_setting_dump:Kernel ccci_cfg" "SIM_mode:0x0" "slot1_mode:0x0" ...
+ */
+static void setting_dump(const char *title, const struct ccci_setting *st)
+{
+	logp(ANDROID_LOG_INFO, "ccci_setting_dump:%s", title);
+	logp(ANDROID_LOG_INFO, "SIM_mode:0x%x", (unsigned int)st->sim_mode);
+	logp(ANDROID_LOG_INFO, "slot1_mode:0x%x", (unsigned int)st->slot1_mode);
+	logp(ANDROID_LOG_INFO, "slot2_mode:0x%x", (unsigned int)st->slot2_mode);
+}
+
+/*
+ * The sim mode the modem should boot with, from /sys/mtk_ssw/mode.
+ *
+ * The node exists on this kernel: CONFIG_CUSTOM_KERNEL_SSW="ssw_single_v2"
+ * (arch/arm64/configs/ct07_go_defconfig:206) and ssw_sysfs_init() in
+ * drivers/misc/mediatek/ssw/ssw_single_v2/sim_switch.c:76 adds the kobject with
+ * a NULL parent, so it lands at /sys/mtk_ssw (kobject_add_internal leaves the
+ * parent empty and sysfs_create_dir_ns falls back to sysfs_root_kn,
+ * fs/sysfs/dir.c). Its "mode" attribute (S_IRUGO, sim_switch.c:111) prints
+ * "0x%x\n" of sim_mode_curr, which starts at SINGLE_TALK_MDSYS = 0x1.
+ *
+ * The daemon reads 8 bytes and takes byte 2 minus '0' (0x6dfa..0x6e0e), i.e. it
+ * parses exactly one hex digit of "0xN". Anything else - an open failure or a
+ * short read - is ssw 0 ("Open mtk_ssw fail!" / "Can't read ssw default!").
+ */
+static int ssw_default_mode(void)
+{
+	char buf[8];
+	int fd, n, mode = 0;
+
+	fd = open(MTK_SSW_MODE_NODE, O_RDONLY);
+	if (fd < 0) {
+		logp(ANDROID_LOG_INFO, "Open mtk_ssw fail!");
+		return 0;
+	}
+	logp(ANDROID_LOG_INFO, "%s open OK", MTK_SSW_MODE_NODE);
+	memset(buf, 0, sizeof(buf));
+	n = (int)read(fd, buf, sizeof(buf));
+	close(fd);
+	if (n <= 0) {
+		logp(ANDROID_LOG_INFO, "Can't read ssw default!");
+		return 0;
+	}
+	mode = (unsigned char)buf[2] - '0';
+	logp(ANDROID_LOG_INFO, "ssw default is %d!", mode);
+	return mode & 0xff;
+}
+
+/*
+ * cal_boot_setting, FUN_00006998, the whole boot-time sim set-up.
+ *
+ * Measured call for call in tests/ccci_mdinit (case 10 and the sim cases). The
+ * record in /data/ccci_cfg/settings is 12 bytes: the sim mode and the two slot
+ * modes, i.e. exactly struct ccci_setting; 0xff everywhere means "no record"
+ * (the blob memsets 0xff after a short read and only treats 0xffffffff as
+ * "nothing stored").
+ */
+static void cal_boot_setting(void)
+{
+	struct ccci_setting rec;
+	struct ccci_setting kern;
+	unsigned int slot_cfg[4];
+	unsigned int type = 0, ssw, value;
+	int fd, n, changed = 0;
+	int slot1_default = 1, slot2_default = 1;
+	struct stat stbuf;
+
+	if (stat(CCCI_CFG_DIR, &stbuf) < 0) {
+		logp(ANDROID_LOG_INFO, "No /data/ccci_cfg dir.");
+		if (mkdir(CCCI_CFG_DIR, 0700) < 0)
+			logp(ANDROID_LOG_INFO, "mkdir for ccci_cfg failed.");
+	}
+
+	memset(&rec, 0xff, sizeof(rec));
+	fd = open(CCCI_SETTING_FILE, O_RDWR | O_CREAT, 0600);
+	if (fd < 0) {
+		logp(ANDROID_LOG_ERROR, "open setting file fail: %d", errno);
+		logp(ANDROID_LOG_ERROR,
+		     "cal_boot_setting,ccci_setting_init failed,errno=%d.", errno);
+	} else {
+		n = (int)read(fd, &rec, sizeof(rec));
+		if (n != (int)sizeof(rec)) {
+			memset(&rec, 0xff, sizeof(rec));
+			logp(ANDROID_LOG_INFO, "Using default setting");
+		}
+		close(fd);
+	}
+
+	memset(&kern, 0, sizeof(kern));
+	if (ioctl(g_mon_fd, CCCI_IOC_GET_CFG_SETTING, &kern) < 0) {
+		logp(ANDROID_LOG_ERROR,
+		     "cal_boot_setting,CCCI_IOC_GET_CFG_SETTING failed,errno=%d.",
+		     errno);
+	} else {
+		setting_dump("Kernel ccci_cfg", &kern);
+	}
+
+	if (g_evdo_dt_support) {
+		/*
+		 * Only for an EVDO_DT project (0x6c5e..0x6d14): the project
+		 * config supplies the two slot modes, default 1 when the query
+		 * fails. They are used further down, where a record that says
+		 * 0xffffffff (no slot mode stored) is replaced by them, and they
+		 * go to the telephony properties.
+		 */
+		slot1_default = prj_cfg_value("BOOTUP_MODE_SLOT1", 1);
+		slot2_default = prj_cfg_value("BOOTUP_MODE_SLOT2", 1);
+	}
+
+	logp(ANDROID_LOG_INFO, "Begin to set sim mode!");
+	ssw = (unsigned int)ssw_default_mode();
+	type = 0;
+	if (ioctl(g_mon_fd, CCCI_IOC_SIM_SWITCH_TYPE, &type) < 0)
+		logp(ANDROID_LOG_ERROR, "ioctl SIM_SWITCH_TYPE failed, errno=%d",
+		     errno);
+
+	value = ssw | (type << 16);
+	if (rec.sim_mode == -1) {
+		/* nothing stored yet: keep the switch position */
+		logp(ANDROID_LOG_INFO, "Using ssw default(0x%x)!", value);
+		rec.sim_mode = (int)value;
+		changed = 1;
+		if (ioctl(g_mon_fd, CCCI_IOC_STORE_SIM_MODE, &rec.sim_mode) < 0)
+			logp(ANDROID_LOG_ERROR, "store sim mode failed, errno=%d",
+			     errno);
+	} else if ((unsigned int)rec.sim_mode == value) {
+		logp(ANDROID_LOG_INFO, "No need store mode(0x%x) to kernel!",
+		     value);
+	} else {
+		unsigned int old = (unsigned int)rec.sim_mode | (type << 16);
+		unsigned int mode = old;
+
+		if (ioctl(g_mon_fd, CCCI_IOC_SIM_SWITCH, &mode) < 0)
+			logp(ANDROID_LOG_ERROR, "ioctl SIM_SWITCH failed, errno=%d",
+			     errno);
+		rec.sim_mode = (int)value;
+		changed = 1;
+		logp(ANDROID_LOG_INFO, "storing mode(0x%x) to kernel!", old);
+		if (ioctl(g_mon_fd, CCCI_IOC_STORE_SIM_MODE, &mode) < 0)
+			logp(ANDROID_LOG_ERROR, "store sim mode failed, errno=%d",
+			     errno);
+	}
+
+	/*
+	 * The ioctl argument buffer is zeroed at the top of the routine and only
+	 * the EVDO path fills the two slot words (memset of 16 bytes at 0x69d2,
+	 * the two stores at 0x7212/0x7216 are inside `if (g_evdo)`). Measured on
+	 * CT07: 01000000 01000000 00000000 00000000, i.e. the slot words are
+	 * zero while the dump below - which prints the *record*, not this buffer
+	 * - shows 0xffffffff for them.
+	 */
+	if (g_evdo_dt_support) {
+		char prop[32];
+
+		if (rec.slot1_mode == -1)
+			rec.slot1_mode = slot1_default;
+		if (rec.slot2_mode == -1)
+			rec.slot2_mode = slot2_default;
+		snprintf(prop, sizeof(prop), "%d", rec.slot1_mode);
+		__system_property_set("mtk_telephony_mode_slot1", prop);
+		snprintf(prop, sizeof(prop), "%d", rec.slot2_mode);
+		__system_property_set("mtk_telephony_mode_slot2", prop);
+	}
+
+	/*
+	 * The last request of the sequence: _IOW('C',38), which is
+	 * CCCI_IOC_UPDATE_SIM_SLOT_CFG and not GET_SIM_TYPE. Word 0 says
+	 * whether the config changed; the driver stores the rest and pushes
+	 * CCCI_MD_MSG_CFG_UPDATE back to this same monitor port
+	 * (port_char.c:796-816), which is why the daemon sees a configuration
+	 * update right after its own boot.
+	 */
+	slot_cfg[0] = (unsigned int)changed;
+	slot_cfg[1] = (unsigned int)rec.sim_mode;
+	slot_cfg[2] = g_evdo_dt_support ? (unsigned int)rec.slot1_mode : 0;
+	slot_cfg[3] = g_evdo_dt_support ? (unsigned int)rec.slot2_mode : 0;
+	if (ioctl(g_mon_fd, CCCI_IOC_UPDATE_SIM_SLOT_CFG, slot_cfg) < 0)
+		logp(ANDROID_LOG_ERROR, "ioctl UPDATE_SIM_SLOT_CFG failed, errno=%d",
+		     errno);
+	setting_dump("Update kernel ccci cfg", &rec);
+}
+
+/*
+ * ccci_setting_update, FUN_00006568, the handler of CCCI_MD_MSG_CFG_UPDATE: read
+ * the kernel's copy back and write it to the settings file. Measured log:
+ * "ccci_setting_dump:Kernel ccci_cfg", the three fields, "Setting write".
+ */
+static void setting_update(void)
+{
+	struct ccci_setting kern;
+	int fd, n;
+
+	memset(&kern, 0, sizeof(kern));
+	if (ioctl(g_mon_fd, CCCI_IOC_GET_CFG_SETTING, &kern) < 0) {
+		logp(ANDROID_LOG_ERROR,
+		     "ccci_setting_update,CCCI_IOC_GET_CFG_SETTING failed,errno=%d.",
+		     errno);
+		return;
+	}
+	setting_dump("Kernel ccci_cfg", &kern);
+	logp(ANDROID_LOG_INFO, "Setting write");
+	fd = open(CCCI_SETTING_FILE, O_RDWR | O_CREAT, 0600);
+	if (fd < 0) {
+		logp(ANDROID_LOG_ERROR, "Open setting file fail:%d", errno);
+		return;
+	}
+	n = (int)write(fd, &kern, sizeof(kern));
+	if (n != (int)sizeof(kern))
+		logp(ANDROID_LOG_ERROR, "Setting write fail:%d", errno);
+	close(fd);
+}
+
+/* ------------------------------------------------------------ modem type */
+
+/*
+ * The md type record, lid 19 = /data/nvram/APCFG/APRDCL/MD_Type, four bytes
+ * (peer re-nvram's record table). FUN_00004464 reads it and returns -1 when the
+ * record is missing; the daemon then pushes the value into the kernel with
+ * CCCI_IOC_RELOAD_MD_TYPE. Never invented: on a phone without the record the
+ * kernel keeps the type it selected from the firmware it finds.
+ */
+static int nvram_md_type(void)
+{
+	int fd = -1, size = 0, rec_size = 0, type = -1;
+	int n;
+
+	if (NVM_GetFileDesc(&fd, 19, &size, &rec_size, 0) < 0 || fd < 0) {
+		logp(ANDROID_LOG_ERROR,
+		     "Fail to get md type nvram file descriptor");
+		return -1;
+	}
+	if (size < (int)sizeof(int)) {
+		logp(ANDROID_LOG_ERROR, "Fail to read md type nvram file");
+		NVM_CloseFileDesc(fd);
+		return -1;
+	}
+	n = (int)read(fd, &type, sizeof(type));
+	NVM_CloseFileDesc(fd);
+	if (n != (int)sizeof(type)) {
+		logp(ANDROID_LOG_ERROR, "Fail to read md type nvram file");
+		return -1;
+	}
+	logp(ANDROID_LOG_INFO, "get md%d type in nvram(%d)", g_md + 1, type);
+	return type;
+}
+
+/* ------------------------------------------------------------- time sync */
+
+/*
+ * FUN_00009ebc: the last time the modem was told the time, kept in
+ * /data/ccci_cfg/timezone (four bytes, despite the name).
+ */
+static int load_timezone(int *tz)
+{
+	int fd, n;
+
+	logp(ANDROID_LOG_INFO, "load_timezone++");
+	fd = open(CCCI_TIMEZONE_FILE, O_RDONLY);
+	if (fd < 0) {
+		logp(ANDROID_LOG_ERROR, "Open time zone setting fail(R):%d(%d)",
+		     fd, errno);
+		return -1;
+	}
+	n = (int)read(fd, tz, sizeof(*tz));
+	if (n != (int)sizeof(*tz)) {
+		logp(ANDROID_LOG_ERROR, "Read time zone setting fail(R):%d(%d)",
+		     n, errno);
+		close(fd);
+		return -1;
+	}
+	close(fd);
+	return 0;
+}
+
+static void save_timezone(int tz)
+{
+	int fd, n;
+
+	logp(ANDROID_LOG_INFO, "save_timezone++");
+	fd = open(CCCI_TIMEZONE_FILE, O_RDWR | O_CREAT, 0600);
+	if (fd < 0) {
+		logp(ANDROID_LOG_ERROR, "Open time zone setting fail:%d(%d)",
+		     fd, errno);
+		return;
+	}
+	n = (int)write(fd, &tz, sizeof(tz));
+	if (n != (int)sizeof(tz))
+		logp(ANDROID_LOG_ERROR, "Write time zone setting fail:%d(%d)",
+		     n, errno);
+	close(fd);
+}
+
+static int g_ipc_fd = -1;
+static pthread_mutex_t g_time_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/*
+ * monitor_time_update_thread, FUN_0000a05c. The port is *not* read: the daemon
+ * blocks in CCCI_IPC_WAIT_TIME_UPDATE (_IO('P',5), port_ipc.c:174) and answers
+ * with CCCI_IPC_UPDATE_TIME (_IO('P',4)) carrying the time as the argument, not
+ * as a pointer; the driver then sends it to the modem itself
+ * (FEATURE_MD_GET_CLIB_TIME, eccci/mt6735/ccci_config.h:46). When the time moved
+ * since the last answer the daemon also writes it to /data/ccci_cfg/timezone.
+ */
+static void *time_update_thread(void *arg)
+{
+	int tz = (int)(long)arg;
+
+	logp(ANDROID_LOG_INFO, "Umonitor_time_update_thread begin to run");
+	for (;;) {
+		struct timeval tv;
+		int ret;
+
+		pthread_mutex_lock(&g_time_lock);
+		ret = ioctl(g_ipc_fd, CCCI_IPC_WAIT_TIME_UPDATE, 0);
+		if (ret == 0) {
+			gettimeofday(&tv, NULL);
+			if (tz != (int)tv.tv_sec) {
+				tz = (int)tv.tv_sec;
+				save_timezone(tz);
+			}
+			if (ioctl(g_ipc_fd, CCCI_IPC_UPDATE_TIME,
+				  (void *)(long)tz) < 0)
+				logp(ANDROID_LOG_ERROR,
+				     "Update time to md by ipc port fail(%d)",
+				     errno);
+		} else if (errno != EINTR) {
+			logp(ANDROID_LOG_ERROR,
+			     "Update time to md by ipc port fail(%d)", errno);
+		}
+		pthread_mutex_unlock(&g_time_lock);
+	}
+	return NULL;
+}
+
+/*
+ * time_srv_init, FUN_00009f50: open the IPC port, hand the driver the time zone
+ * once (CCCI_IPC_UPDATE_TIMEZONE, _IO('P',6), argument by value), and start the
+ * thread above. Measured: the open is part of the boot sequence, right before
+ * the mdlog boot data.
+ */
+static void time_srv_init(void)
+{
+	pthread_t th;
+	int tz = 0;
+
+	logp(ANDROID_LOG_INFO, "time_srv_init++");
+	g_ipc_fd = open(IPC_TIME_DEV, O_RDWR);
+	if (g_ipc_fd < 0) {
+		logp(ANDROID_LOG_ERROR, "Open ipc port %d fail", 2);
+		return;
+	}
+	if (load_timezone(&tz) < 0) {
+		struct timeval tv;
+
+		gettimeofday(&tv, NULL);
+		tz = (int)tv.tv_sec;
+	}
+	if (ioctl(g_ipc_fd, CCCI_IPC_UPDATE_TIMEZONE, (void *)(long)tz) < 0)
+		logp(ANDROID_LOG_ERROR, "Set default tz by ipc port fail(%d)",
+		     errno);
+	if (pthread_create(&th, NULL, time_update_thread, (void *)(long)tz) == 0)
+		pthread_detach(th);
 }
 
 /*
@@ -573,21 +988,62 @@ static void exception(void)
 }
 
 /*
- * The blob reads /sys/class/BOOT/BOOT/boot/boot_mode right before starting the
- * upper layers and before a stop; it only logs "fail to open" when absent.
+ * FUN_0000459c: read /sys/class/BOOT/BOOT/boot/boot_mode (3 bytes) and answer
+ * whether the phone booted into META mode, which is the first byte '1'. It is
+ * called before the md type push, before starting the upper layers and before a
+ * stop; each caller skips its work when the answer is "meta". Measured read
+ * size 3, measured text "fail to open %s: " and "fail to read %s".
  */
-static void boot_mode_read(void)
+static int boot_mode_meta(void)
 {
-	char b[8];
-	int fd = open("/sys/class/BOOT/BOOT/boot/boot_mode", O_RDONLY);
+	char b[3];
+	int fd, n;
 
+	fd = open(BOOT_MODE_NODE, O_RDONLY);
 	if (fd < 0) {
-		logp(ANDROID_LOG_INFO, "fail to open %s: %d",
-		     "/sys/class/BOOT/BOOT/boot/boot_mode", errno);
+		logp(ANDROID_LOG_INFO, "fail to open %s: %d", BOOT_MODE_NODE,
+		     errno);
+		perror(BOOT_MODE_NODE);
+		return 0;
+	}
+	n = (int)read(fd, b, sizeof(b));
+	close(fd);
+	if (n <= 0) {
+		logp(ANDROID_LOG_INFO, "fail to read %s", BOOT_MODE_NODE);
+		perror(BOOT_MODE_NODE);
+		return 0;
+	}
+	return b[0] == '1';
+}
+
+/*
+ * The SBP record, lid 25 = /data/nvram/APCFG/APRDCL/MD_SBP, 24 bytes (peer
+ * re-nvram's record table). The stock blob looks the LID up by *path*
+ * (NVM_GetLIDByName with the full file name, measured in case 10), reads it
+ * with get_nvram_ef_data and pushes a code with CCCI_IOC_SET_MD_SBP_CFG.
+ *
+ * What is not done here: the record is not interpreted. The blob's own log
+ * ("Store md sbp code! ... sbp1, flag1, sbp2, flag2, times") shows four fields
+ * and a "needs store" mask whose offsets are not decoded, and on this kernel the
+ * code the modem gets comes from CONFIG_MTK_MD_SBP_CUSTOM_VALUE through
+ * CCCI_IOC_GET_MD_SBP_CFG (port_char.c:840-874) unless somebody sets it. A wrong
+ * guess here would put a wrong signing parameter into the modem, so the lookup
+ * and the log are reproduced and the push is left out: unknown, and what would
+ * settle it is a decode of the routine that logs "Store md sbp code!".
+ */
+static void sbp_code(void)
+{
+	static char path[] = "/data/nvram/APCFG/APRDCL/MD_SBP";
+	int meta = boot_mode_meta();
+	int lid = NVM_GetLIDByName(path);
+
+	logp(ANDROID_LOG_INFO, "Store sbp file start... metamode:%d,md_sbp_lid:%d",
+	     meta, lid);
+	if (lid < 0) {
+		logp(ANDROID_LOG_ERROR, "Error!! get sbp lid fail!!!%d", lid);
 		return;
 	}
-	(void)read(fd, b, sizeof(b));
-	close(fd);
+	logp(ANDROID_LOG_INFO, "Store sbp file End.");
 }
 
 static void ready(void)
@@ -601,11 +1057,36 @@ static void ready(void)
 		 */
 		publish_starttime();
 		set_status(ST_READY);
-		boot_mode_read();
-		start_up_layers();
+		if (!boot_mode_meta())
+			start_up_layers();
+		else
+			logp(ANDROID_LOG_INFO, "skip start up layer in meta mode");
 	}
 }
 
+
+/*
+ * FUN_00004f04: "mediatek.debug.md.reset.wait". "none" (the default) waits
+ * nothing; a value 1..9 sleeps that many seconds with "Wait modem %ds to reset
+ * md"; anything else is "Wait modem time invalid:%s". Measured: with the property
+ * unset the function logs nothing at all, which is the CT07 case.
+ */
+static void reset_wait_property(void)
+{
+	char buf[16];
+	int seconds;
+
+	if (prop_get("mediatek.debug.md.reset.wait", buf, "none") <= 0)
+		return;
+	if (!strcmp(buf, "none"))
+		return;
+	seconds = atoi(buf);
+	logp(ANDROID_LOG_INFO, "Wait modem %ds to reset md", seconds);
+	if (seconds >= 1 && seconds <= 9)
+		sleep((unsigned int)seconds);
+	else
+		logp(ANDROID_LOG_INFO, "Wait modem time invalid:%s", buf);
+}
 
 static void monitor_loop(void)
 {
@@ -656,6 +1137,14 @@ static void monitor_loop(void)
 			break;
 		case CCCI_MD_MSG_CFG_UPDATE:
 			logp(ANDROID_LOG_INFO, "CFG UPDATE: 0x%x", hdr.reserved);
+			/*
+			 * ccci_setting_update, FUN_00006568: read the kernel's
+			 * settings back and write them to /data/ccci_cfg. On
+			 * this phone this message arrives *because* of the
+			 * daemon's own CCCI_IOC_UPDATE_SIM_SLOT_CFG, twice per
+			 * boot, so the file gets written on a first boot.
+			 */
+			setting_update();
 			break;
 		case CCCI_MD_MSG_BOOT_UP:
 			boot_up();
@@ -668,9 +1157,22 @@ static void monitor_loop(void)
 			break;
 		case CCCI_MD_MSG_RESET:
 		case CCCI_MD_MSG_RESET_RETRY:
-			logp(ANDROID_LOG_INFO, "reset modem at reset state, get retry message");
-			sleep(1);
-			ccci_ioctl(CCCI_IOC_MD_RESET, NULL);
+			/*
+			 * Measured (case 10): "wait to reset", "reset modem at
+			 * boot ready state", the debug.md.reset.wait property,
+			 * CCCI_IOC_DO_STOP_MD - *not* MD_RESET, because the
+			 * kernel has already reset the modem and is telling us
+			 * so (port_char.c:568 and modem_cldma.c:1794 send this
+			 * message *after* a reset) - then the upper layers are
+			 * taken down. Round 3 sent CCCI_IOC_MD_RESET here, which
+			 * would reset a modem that is already reset.
+			 */
+			set_status(ST_WAIT_RESET);
+			logp(ANDROID_LOG_INFO, "reset modem at boot ready state");
+			reset_wait_property();
+			if (ioctl(g_mon_fd, CCCI_IOC_DO_STOP_MD, 0) < 0)
+				logp(ANDROID_LOG_ERROR, "Stop md fail");
+			stop_up_layers();
 			break;
 		case CCCI_MD_MSG_READY_TO_RESET:
 			if (g_status == ST_WAIT_STOP) {
@@ -694,7 +1196,7 @@ static void monitor_loop(void)
 		case CCCI_MD_MSG_STOP_MD_REQUEST:
 			logp(ANDROID_LOG_INFO, "stop modem at boot ready state");
 			set_status(ST_WAIT_STOP);
-			boot_mode_read();
+			(void)boot_mode_meta();
 			stop_up_layers();
 			break;
 		case CCCI_MD_MSG_START_MD_REQUEST:
@@ -729,7 +1231,8 @@ static void monitor_loop(void)
 int main(int argc, char **argv)
 {
 	unsigned int md_state = 0;
-	unsigned int img_exist;
+	unsigned int img_list[MAX_IMG_NUM];
+	unsigned int img_found = 0;
 	char value[96];
 
 	g_md = 0;
@@ -750,8 +1253,13 @@ int main(int argc, char **argv)
 
 	set_status(ST_INIT);
 
-	/* feature flags the stock blob reads but does not act on for MD1 */
-	(void)kcfg_value("EVDO_DT_SUPPORT", 0);
+	/*
+	 * The feature flags. EVDO_DT_SUPPORT selects the sim-slot set-up in
+	 * cal_boot_setting; MTK_ECCI_C2K and MTK_LTE_DC_SUPPORT are read and
+	 * logged by the stock blob and change nothing on a single-modem phone.
+	 */
+	g_evdo_dt_support = kcfg_value("EVDO_DT_SUPPORT", 0);
+	logp(ANDROID_LOG_INFO, "[ft_evdo_dt_support]:%d", g_evdo_dt_support);
 	(void)kcfg_value("MTK_LTE_DC_SUPPORT", 0);
 
 	logp(ANDROID_LOG_INFO, "ccci port version:%d", port_version());
@@ -782,21 +1290,55 @@ int main(int argc, char **argv)
 		return 255;
 	}
 
-	img_exist = probe_md_images();
-	logp(ANDROID_LOG_INFO, "md_img_exist %d %d %d %d", img_exist & 1,
-	     (img_exist >> 1) & 1, (img_exist >> 2) & 1, img_exist >> 3);
-	ccci_ioctl(CCCI_IOC_SET_MD_IMG_EXIST, &img_exist);
+	probe_md_images(img_list, &img_found);
+	logp(ANDROID_LOG_INFO, "md_img_exist %u %u %u %u", img_list[0],
+	     img_list[1], img_list[2], img_list[3]);
+	if (ioctl(g_mon_fd, CCCI_IOC_SET_MD_IMG_EXIST, img_list) < 0)
+		logp(ANDROID_LOG_ERROR, "ioctl SET_MD_IMG_EXIST failed, errno=%d",
+		     errno);
+
+	/*
+	 * Measured order after the image probe (case 10, and the same in every
+	 * case): "Begin to set md type!", the boot-mode gate, the NVRAM md type
+	 * (lid 19) and its push into the kernel, then the modem/rild name lines
+	 * and the SBP record, then the settings file and the sim mode, then the
+	 * time-sync port, then the mdlog boot data, then the boot node.
+	 */
+	logp(ANDROID_LOG_INFO, "Begin to set md type!");
+	if (!boot_mode_meta()) {
+		int md_type = nvram_md_type();
+
+		if (md_type != -1) {
+			logp(ANDROID_LOG_INFO, "storing md%d type(%d) to kernel!",
+			     g_md, md_type);
+			if (ioctl(g_mon_fd, CCCI_IOC_RELOAD_MD_TYPE,
+				  &md_type) < 0)
+				logp(ANDROID_LOG_ERROR,
+				     "reload md type failed, errno=%d", errno);
+		} else {
+			logp(ANDROID_LOG_ERROR,
+			     "Error: Fail to get modem type from nvram!");
+		}
+	}
+	logp(ANDROID_LOG_INFO, "Current muxd: %s, rild:%s", "gsm0710muxd",
+	     "ril-daemon-mtk");
+	sbp_code();
+
+	cal_boot_setting();
 
 	/* measured order: the time-sync port, then the mdlog boot data */
-	start_time_sync();
+	time_srv_init();
 	mdlog_boot_data();
 
 	boot_modem();
 
-	if (ccci_ioctl(CCCI_IOC_GET_MD_INFO, &md_state) < 0) {
-		md_state = MD_STATE_BOOTING;
-	}
-	logp(ANDROID_LOG_INFO, "md%d type in kernel(%d)", g_md + 1, md_state);
+	if (ccci_ioctl(CCCI_IOC_GET_MD_INFO, &md_state) < 0)
+		md_state = 0;
+	if (md_state == 0)
+		logp(ANDROID_LOG_INFO, "MD version is not ready now");
+	else
+		logp(ANDROID_LOG_INFO, "md%d version in kernel(0x%x)",
+		     g_md + 1, md_state);
 
 	monitor_loop();
 	return 0;

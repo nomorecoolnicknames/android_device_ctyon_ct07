@@ -171,37 +171,49 @@ void logical_channel_establish(struct muxd_channel *ch)
 		ch->ptsname ? ch->ptsname : "(none)", ch->number, mux.devicename);
 }
 
+/*
+ * Can this channel take a frame of `len` bytes right now?
+ *
+ * The pty is opened O_NONBLOCK, but the stock binary's per-channel writer
+ * blocks in write() when the application does not read, and its frame pump
+ * stops with it: nothing is dropped, the modem simply is not read until the
+ * application catches up. This implementation does the same: a channel that
+ * still has bytes cached is not offered another frame, and the caller stops
+ * taking frames off the modem until the cache is flushed.
+ */
+int pty_can_accept(struct muxd_channel *ch, int len)
+{
+	(void)len;
+	if (ch->fd < 0)
+		return 0;
+	return ch->pending_len == 0;
+}
+
 int pty_write(struct muxd_channel *ch, const unsigned char *data, int len)
 {
 	int written;
 
 	if (ch->fd < 0)
 		return -1;
-	if (ch->pending_len) {
-		/* keep ordering: append behind whatever is not flushed yet */
-		if (ch->pending_len + len > (int)sizeof(ch->pending))
-			return -1;
-		memcpy(ch->pending + ch->pending_len, data, len);
-		ch->pending_len += len;
-		return len;
-	}
+	if (len > (int)sizeof(ch->pending))
+		return -1;
+	if (ch->pending_len)
+		return -1;
 	written = write(ch->fd, data, len);
-	if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-		if (len > (int)sizeof(ch->pending))
-			len = sizeof(ch->pending);
-		memcpy(ch->pending, data, len);
-		ch->pending_len = len;
-		MUX_LOG(5, "pseudo_device_read", "%d bytes can't be written to channel %d",
-			len, ch->number);
-		return len;
+	if (written < 0) {
+		if (errno != EAGAIN && errno != EWOULDBLOCK) {
+			ch->pending_len = 0;
+			return -1;
+		}
+		written = 0;
 	}
-	if (written < len && written >= 0) {
+	if (written < len) {
 		memcpy(ch->pending, data + written, len - written);
 		ch->pending_len = len - written;
 		MUX_LOG(5, "pseudo_device_read", "%d bytes can't be written to channel %d",
 			len - written, ch->number);
 	}
-	return written;
+	return len;
 }
 
 int pty_flush_pending(struct muxd_channel *ch)

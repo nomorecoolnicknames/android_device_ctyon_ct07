@@ -96,7 +96,8 @@ struct ct07_display {
 
     pthread_t vsync_thread;
     pthread_mutex_t lock;
-    pthread_cond_t vsync_stop;
+    pthread_cond_t vsync_stop; /* signalled when the thread has finished */
+    pthread_cond_t vsync_wake; /* "the state changed: look again" */
     int vsync_thread_running;
     int vsync_thread_done;
     int vsync_enabled;
@@ -123,14 +124,6 @@ static unsigned int hal_to_disp_format(int format)
     case HAL_PIXEL_FORMAT_BGRA_8888: return DISP_FORMAT_BGRA8888;
     default: return DISP_FORMAT_UNKNOWN;
     }
-}
-
-/* Does the format carry a per-pixel alpha channel?  Only those keep the
- * composer's aen/sur_aen: for everything else the driver forces both to 0
- * (mtk_disp_mgr.c:79,895-910, DISP_DISABLE_X_CHANNEL_ALPHA). */
-static int format_has_alpha(int format)
-{
-    return format == HAL_PIXEL_FORMAT_RGBA_8888 || format == HAL_PIXEL_FORMAT_BGRA_8888;
 }
 
 static int wait_fence(int fd, int timeout_ms)
@@ -246,6 +239,7 @@ static int disp_open_display(struct ct07_display *d)
     d->fd = -1;
     pthread_mutex_init(&d->lock, NULL);
     pthread_cond_init(&d->vsync_stop, NULL);
+    pthread_cond_init(&d->vsync_wake, NULL);
 
     d->fd = open("/dev/" DISP_SESSION_DEVICE, O_RDWR);
     if (d->fd < 0) {
@@ -294,8 +288,9 @@ static int disp_open_display(struct ct07_display *d)
         return -EIO;
     }
     d->max_layer = query_max_layer(d->fd, d->session);
-    ALOGI("display %dx%d at %d Hz, %u overlay inputs, session 0x%x", d->width, d->height,
-          d->fps, d->max_layer, d->session);
+    /* vsyncFPS is hundredths of a hertz: print it as one */
+    ALOGI("display %dx%d at %d.%02d Hz, %u overlay inputs, session 0x%x", d->width, d->height,
+          d->fps / 100, d->fps % 100, d->max_layer, d->session);
     return 0;
 }
 
@@ -347,6 +342,27 @@ static void disp_set_power(int on)
  * interrupt.  Anything else - the driver value, a raw ktime - puts a nonsense
  * time into SurfaceFlinger's scheduler.
  */
+/*
+ * How long a frame lasts, in nanoseconds.  disp_session_info.vsyncFPS is
+ * hundredths of a hertz on this driver: mtkfb hands lcd_fps = 6000 to
+ * primary_display_init() (mtkfb.c:2497-2498), primary_display_get_info()
+ * reports it unchanged (primary_display.c:7472), and mtkfb itself divides by
+ * it as a frame rate (msleep(2 * 100000 / lcd_fps), mtkfb.c:2033).  So 6000 is
+ * 60.00 Hz and the period is 1e9 / 60, not 1e9 / 6000.
+ *
+ * hwcomposer.h and the HWC2 shim both want nanoseconds: hwc2on1adapter passes
+ * the HWC1 attribute straight through (HWC2On1Adapter.cpp:1150-1152) and
+ * SurfaceFlinger turns it into a refresh rate with 1e9 / period
+ * (SurfaceFlinger.cpp:926).  Reporting 166666 ns there would tell
+ * SurfaceFlinger the panel runs at 6000 Hz.
+ */
+static int64_t vsync_period_ns(const struct ct07_display *d)
+{
+    if (d->fps > 0)
+        return 100000000000LL / (int64_t)d->fps;
+    return 16666666; /* no answer from the driver: 60 Hz, mtkfb's own default */
+}
+
 static int64_t monotonic_ns(void)
 {
     struct timespec ts;
@@ -365,18 +381,23 @@ static void *vsync_loop(void *arg)
         int enabled;
         int rc;
 
+        /*
+         * Sleep until there is something to wait for.  eventControl(0) and
+         * setPowerMode(OFF) both happen while the screen is idle, and with the
+         * panel off the driver's own wait returns at once without a vsync
+         * (primary_display.c:5526-5532), so a timer here would wake the process
+         * 200 times a second for as long as SurfaceFlinger leaves vsync off -
+         * most of the time the screen is off.  A condition variable costs
+         * nothing until vsync_enable() or setPowerMode() says otherwise.
+         */
         pthread_mutex_lock(&d->lock);
+        while (!d->stopping && (!d->vsync_enabled || d->power_mode == HWC_POWER_MODE_OFF))
+            pthread_cond_wait(&d->vsync_wake, &d->lock);
         if (d->stopping) {
             pthread_mutex_unlock(&d->lock);
             break;
         }
-        enabled = d->vsync_enabled;
         pthread_mutex_unlock(&d->lock);
-
-        if (!enabled || d->power_mode == HWC_POWER_MODE_OFF) {
-            usleep(5000);
-            continue;
-        }
 
         memset(&v, 0, sizeof(v));
         v.session_id = d->session;
@@ -385,9 +406,10 @@ static void *vsync_loop(void *arg)
             usleep(2000);
             continue;
         }
-        /* With the display asleep the driver returns at once and does not
-         * count a vsync (primary_display.c:5528-5532); do not spin on it. */
         if (v.vsync_cnt == 0) {
+            /* The path went to sleep under us: the wait returned at once and
+             * counted nothing (primary_display.c:5526-5532), so there is no
+             * vsync to report.  Do not spin on it. */
             usleep(5000);
             continue;
         }
@@ -419,6 +441,7 @@ static void vsync_enable(struct ct07_hwc *h, int enable)
 
     pthread_mutex_lock(&d->lock);
     d->vsync_enabled = enable ? 1 : 0;
+    pthread_cond_broadcast(&d->vsync_wake);
     pthread_mutex_unlock(&d->lock);
 
     if (enable && !d->vsync_thread_running) {
@@ -672,10 +695,20 @@ static int ct07_set(hwc_composer_device_1_t *dev, size_t numDisplays,
     disp_session_config trigger;
     disp_present_fence pf;
     int consume[CT07_MAX_SLOTS + 1];
+    int drop[CT07_MAX_SLOTS + 1];
+    int dropped = 0;
     unsigned int consume_count = 0;
     unsigned int n = 0;
     unsigned int i;
-    unsigned int present_idx = 0;
+    /*
+     * A present fence index of -1 is the driver's "this frame has no present
+     * fence": _ioctl_trigger_session() only calls
+     * primary_display_update_present_fence() when the index is not -1
+     * (mtk_disp_mgr.c:518-521), and 0 is not a special value there - it is the
+     * index of a fence that was never created.  So start from -1 and take the
+     * driver's answer only when it really produced one.
+     */
+    unsigned int present_idx = (unsigned int)-1;
     int present_fd = -1;
     int release_fd[CT07_MAX_SLOTS];
     unsigned int release_hw[CT07_MAX_SLOTS];
@@ -709,8 +742,31 @@ static int ct07_set(hwc_composer_device_1_t *dev, size_t numDisplays,
      *   otherwise: nothing but the client target, in slot 0.
      */
     memset(&in, 0, sizeof(in));
+    memset(drop, 0, sizeof(drop));
     in.setter = SESSION_USER_HWC;
     in.session_id = d->session;
+
+    /*
+     * While the panel is off the driver drops a trigger without configuring
+     * anything and without releasing a single fence: primary_display_trigger()
+     * sees pgc->state == DISP_SLEPT and jumps to done before the OVL is
+     * programmed (primary_display.c:6209-6211), and the ioctl still answers 0.
+     * So there is nothing to program and nothing to hand back for this frame:
+     * a release fence from a frame that was never scanned out would keep
+     * SurfaceFlinger's buffers owned for ever, and the present fence of the
+     * frame - which the driver would have created here even though it can never
+     * signal it - would do the same for the throttle.  The frame is reported as
+     * not displayed instead (release -1 = free the buffer now, retire -1 = the
+     * composition is already retired), and the next frame after the unblank
+     * composes normally.  Nothing is asked of the driver, so nothing leaks.
+     */
+    if (d->power_mode == HWC_POWER_MODE_OFF) {
+        (void)take_acquire_fences(list, NULL, 0);
+        for (i = 0; i < list->numHwLayers; i++)
+            list->hwLayers[i].releaseFenceFd = -1;
+        list->retireFenceFd = -1;
+        return 0;
+    }
 
     memset(&pf, 0, sizeof(pf));
     pf.session_id = d->session;
@@ -719,6 +775,8 @@ static int ct07_set(hwc_composer_device_1_t *dev, size_t numDisplays,
         pf.present_fence_fd != (unsigned)-1) {
         present_fd = (int)pf.present_fence_fd;
         present_idx = pf.present_fence_index;
+    } else {
+        ALOGW("no present fence for this frame; the trigger carries -1");
     }
 
     if (saw_overlay) {
@@ -806,10 +864,54 @@ static int ct07_set(hwc_composer_device_1_t *dev, size_t numDisplays,
             break;
         }
         in.config[i].next_buff_idx = buf.index;
+        if (buf.index == 0) {
+            /*
+             * The kernel could not map the buffer: _ioctl_prepare_buffer()
+             * answers 0 with index 0 and fence -1 when disp_sync_prepare_buf()
+             * returns NULL (mtk_disp_mgr.c:697-716), and set_primary_buffer()
+             * then clears layer_enable for that layer because there is no mva
+             * for index 0 (mtk_disp_mgr.c:1394-1401).  Programming it anyway
+             * would make this frame look composed while the layer is simply
+             * off the screen, so it is left out and the frame is reported as
+             * not displayed below.
+             */
+            ALOGW("layer %u: the kernel has no mapping for the buffer, not programming it",
+                  in.config[i].layer_id);
+            drop[i] = 1;
+            dropped = 1;
+            continue;
+        }
         if (buf.fence_fd >= 0 && release_count < CT07_MAX_SLOTS) {
             release_fd[release_count] = buf.fence_fd;
             release_hw[release_count] = (unsigned int)consume[i];
             release_count++;
+        }
+    }
+
+    if (ret == 0 && dropped) {
+        unsigned int k = 0;
+
+        for (i = 0; i < n; i++) {
+            if (drop[i])
+                continue;
+            if (k != i) {
+                in.config[k] = in.config[i];
+                consume[k] = consume[i];
+            }
+            k++;
+        }
+        n = k;
+        if (n == 0) {
+            /* every input was declined: nothing to program and nothing to
+             * hand over */
+            for (i = 0; i < release_count; i++)
+                close(release_fd[i]);
+            if (present_fd >= 0)
+                close(present_fd);
+            for (i = 0; i < list->numHwLayers; i++)
+                list->hwLayers[i].releaseFenceFd = -1;
+            list->retireFenceFd = -1;
+            return -ENODATA;
         }
     }
 
@@ -926,15 +1028,9 @@ static int ct07_set_power_mode(hwc_composer_device_1_t *dev, int disp, int mode)
     }
     pthread_mutex_lock(&d->lock);
     d->power_mode = mode;
+    pthread_cond_broadcast(&d->vsync_wake);
     pthread_mutex_unlock(&d->lock);
     return 0;
-}
-
-/* HWC 1.0/1.1 also have blank(); the shim uses setPowerMode from 1.4 on but
- * the old entry points must still do the right thing */
-static int ct07_blank(hwc_composer_device_1_t *dev, int disp, int blank)
-{
-    return ct07_set_power_mode(dev, disp, blank ? HWC_POWER_MODE_OFF : HWC_POWER_MODE_NORMAL);
 }
 
 static int ct07_query(hwc_composer_device_1_t *dev, int what, int *value)
@@ -953,7 +1049,7 @@ static int ct07_query(hwc_composer_device_1_t *dev, int what, int *value)
         *value = 0;
         break;
     case HWC_VSYNC_PERIOD:
-        *value = d->fps > 0 ? 1000000000 / d->fps : 33333333;
+        *value = (int)vsync_period_ns(d);
         break;
     default:
         /* the per-display values are only available through
@@ -982,13 +1078,33 @@ static void ct07_dump(hwc_composer_device_1_t *dev, char *buff, int buff_len)
     if (!buff || buff_len <= 0)
         return;
     o = snprintf(buff, (size_t)buff_len,
-                 "CT07 hwcomposer: display %dx%d %d Hz, %u overlay inputs\n"
+                 "CT07 hwcomposer: display %dx%d %d.%02d Hz, %u overlay inputs\n"
                  "  session 0x%x fd %d, power %d, vsync %s, count %u\n",
-                 d->width, d->height, d->fps, d->max_layer, d->session, d->fd, d->power_mode,
+                 d->width, d->height, d->fps / 100, d->fps % 100, d->max_layer, d->session,
+                 d->fd, d->power_mode,
                  d->vsync_enabled ? "on" : "off", d->vsync_count);
     for (i = 0; i < CT07_MAX_SLOTS && o > 0 && o < buff_len; i++)
         o += snprintf(buff + o, (size_t)(buff_len - o), "  slot %d: %s index %u\n", i,
                       d->slot[i].enabled ? "on" : "off", d->slot[i].index);
+}
+
+/*
+ * DPI in thousandths of an inch, which is the unit the attribute takes
+ * (hwcomposer_defs.h:272-280: "pixels per thousand inches ... scaling DPI by
+ * 1000 allows it to be stored in an int").  hwc2on1adapter passes it through
+ * unchanged (HWC2On1Adapter.cpp:1160-1163) and SurfaceFlinger divides by 1000
+ * (HWC2.h:108-113).  On this phone the driver reports physicalWidth and
+ * physicalHeight as 0, because lcm_get_params() memsets LCM_PARAMS and never
+ * sets them (nv3029g_tianyifu_c5030_boe_spi_qvga_gai.c:131-136,
+ * primary_display.c:7468-7469, 7949-7974), so the honest answer here is 0 -
+ * the header's own "set these attributes to zero" when the DPI is unavailable.
+ * Inventing a panel size would put a wrong density in front of SurfaceFlinger.
+ */
+static int32_t dpi_thousandths(int pixels, unsigned int physical_mm)
+{
+    if (physical_mm == 0)
+        return 0;
+    return (int32_t)(((int64_t)pixels * 25400) / (int64_t)physical_mm);
 }
 
 static int ct07_get_display_configs(hwc_composer_device_1_t *dev, int disp, uint32_t *configs,
@@ -1016,7 +1132,7 @@ static int ct07_get_display_attributes(hwc_composer_device_1_t *dev, int disp, u
     for (i = 0; attributes[i] != HWC_DISPLAY_NO_ATTRIBUTE; i++) {
         switch (attributes[i]) {
         case HWC_DISPLAY_VSYNC_PERIOD:
-            values[i] = d->fps > 0 ? 1000000000 / d->fps : 33333333;
+            values[i] = (int32_t)vsync_period_ns(d);
             break;
         case HWC_DISPLAY_WIDTH:
             values[i] = d->width;
@@ -1025,11 +1141,10 @@ static int ct07_get_display_attributes(hwc_composer_device_1_t *dev, int disp, u
             values[i] = d->height;
             break;
         case HWC_DISPLAY_DPI_X:
-            /* 240 px over 34 mm */
-            values[i] = d->physical_w ? (int32_t)(d->width * 254 / 10 / d->physical_w) : 0;
+            values[i] = dpi_thousandths(d->width, d->physical_w);
             break;
         case HWC_DISPLAY_DPI_Y:
-            values[i] = d->physical_h ? (int32_t)(d->height * 254 / 10 / d->physical_h) : 0;
+            values[i] = dpi_thousandths(d->height, d->physical_h);
             break;
         case HWC_DISPLAY_COLOR_TRANSFORM:
             values[i] = 0;
@@ -1073,15 +1188,24 @@ static int ct07_close(hw_device_t *device)
         pthread_mutex_lock(&d->lock);
         d->stopping = 1;
         d->vsync_enabled = 0;
+        pthread_cond_broadcast(&d->vsync_wake);
+        pthread_cond_broadcast(&d->vsync_stop);
         pthread_mutex_unlock(&d->lock);
-        /* The thread blocks in DISP_IOCTL_WAIT_FOR_VSYNC. Destroying the
-         * session is what releases that wait on this driver; give it a moment,
-         * then let it go rather than hanging the HAL's close.  If it does not
-         * come back, the struct stays allocated: freeing it under a thread
-         * that still reads d->fd would be a use-after-free. */
-        disp_close_display(d);
+
+        /*
+         * Let the thread come out of the driver's wait on its own, before
+         * anything it is using goes away.  Closing d->fd while another thread
+         * sits in an ioctl on it releases a descriptor number that the blocked
+         * call still refers to, and the number is free for the next open() in
+         * this process - the ioctl would then run against whatever file got
+         * it.  The driver's wait returns within a frame while the panel is
+         * awake, so one second is sixty frames of slack; if it still has not
+         * come back (a panel that never produces a vsync), the fd, the session
+         * and the struct are all left alone: one leaked descriptor at shutdown
+         * is better than an ioctl on a recycled number.
+         */
         clock_gettime(CLOCK_REALTIME, &deadline);
-        deadline.tv_nsec += 200 * 1000000L;
+        deadline.tv_nsec += 1000 * 1000000L;
         if (deadline.tv_nsec >= 1000000000L) {
             deadline.tv_nsec -= 1000000000L;
             deadline.tv_sec++;
@@ -1093,16 +1217,20 @@ static int ct07_close(hw_device_t *device)
         }
         joined = d->vsync_thread_done;
         pthread_mutex_unlock(&d->lock);
-        if (joined)
-            pthread_join(d->vsync_thread, NULL);
-        else
+        if (!joined) {
+            ALOGE("the vsync thread is still in the driver's wait; leaving the "
+                  "device and its descriptor open");
             h->struct_must_live_on = 1;
+            d->vsync_thread_running = 0;
+            return 0;
+        }
+        pthread_join(d->vsync_thread, NULL);
         d->vsync_thread_running = 0;
-    } else {
-        disp_close_display(d);
     }
+    disp_close_display(d);
     pthread_mutex_destroy(&d->lock);
     pthread_cond_destroy(&d->vsync_stop);
+    pthread_cond_destroy(&d->vsync_wake);
     if (!h->struct_must_live_on)
         free(h);
     return 0;
@@ -1137,8 +1265,18 @@ static int ct07_open(const struct hw_module_t *module, const char *id, struct hw
     h->base.prepare = ct07_prepare;
     h->base.set = ct07_set;
     h->base.eventControl = ct07_event_control;
+    /*
+     * blank() and setPowerMode() are the same slot of a union
+     * (hwcomposer.h: "union { int (*blank)(...); int (*setPowerMode)(...); }"),
+     * so only one function can go there: assigning both leaves the second one
+     * in place and makes setPowerMode() mean blank(), whose argument is
+     * "nonzero = off".  The two conventions disagree for every mode except 0,
+     * and the device reports 1.4, where the caller uses setPowerMode()
+     * (hwc2on1adapter: setPowerMode from minor 4 on).  So the slot holds the
+     * power-mode entry point, and blank() - which a 1.4 client never calls -
+     * is the same function.
+     */
     h->base.setPowerMode = ct07_set_power_mode;
-    h->base.blank = ct07_blank;
     h->base.query = ct07_query;
     h->base.registerProcs = ct07_register_procs;
     h->base.dump = ct07_dump;

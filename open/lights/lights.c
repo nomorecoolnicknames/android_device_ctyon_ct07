@@ -15,6 +15,13 @@
  * -ENOENT and the framework ignores the result.  The code is kept because the
  * framework does call the battery/notification/attention lights and because a
  * DTS change can make the LEDs appear.
+ *
+ * The three nodes that do exist are not writable as device-ct07 stands today:
+ * the LED core creates every attribute 0644 root:root and the module is loaded
+ * by a process running as uid system (android.hardware.light@2.0-service), so
+ * the open() fails with EACCES until init chowns the brightness nodes - see
+ * SPEC.md 5.2 and patches/0001-led-permissions.patch.  The blob gets the same
+ * EACCES; this is a device-tree gap, not a difference between the two modules.
  */
 
 #include <errno.h>

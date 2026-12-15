@@ -255,8 +255,11 @@ int main(void)
             else
                 ALOGI("do SDIO3.0 autok succeed");
         }
-        ioctl(loader_fd, COMBO_IOCTL_EXT_CHIP_PWR_OFF, 0);
-        ALOGI("external combo chip power off succeed");
+        /* Blob 0x2c8x: the power-off result decides the message. */
+        if (ioctl(loader_fd, COMBO_IOCTL_EXT_CHIP_PWR_OFF, 0))
+            ALOGI("external combo chip power off failed");
+        else
+            ALOGI("external combo chip power off succeed");
     }
 
     ioctl(loader_fd, COMBO_IOCTL_SET_CHIP_ID, chip_id);

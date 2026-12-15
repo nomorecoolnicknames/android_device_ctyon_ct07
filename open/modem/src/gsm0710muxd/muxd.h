@@ -49,6 +49,7 @@ struct muxd_channel {
 	int open;			/* DLC established (UA seen) */
 	int peer_fc_off;		/* MSC said "no frames allowed" */
 	int pending_len;		/* bytes cached after a pty EAGAIN */
+	int flow_stopped;		/* the modem was told to stop this channel */
 	unsigned char pending[MUXD_PTY_PENDING_SIZE];
 };
 
@@ -61,6 +62,7 @@ struct muxd_mux {
 	int rx_len;
 	int frames_in;
 	int frames_dropped;
+	int rx_blocked;			/* a frame is held for a pty that is behind */
 };
 
 extern struct muxd_channel muxd_channels[GSM0710_MAX_CHANNELS];
@@ -100,6 +102,7 @@ void channel_table_init(void);
 int setup_pty_interface(struct muxd_channel *ch);
 void logical_channel_close(struct muxd_channel *ch);
 void logical_channel_establish(struct muxd_channel *ch);
+int pty_can_accept(struct muxd_channel *ch, int len);
 int pty_write(struct muxd_channel *ch, const unsigned char *data, int len);
 int pty_flush_pending(struct muxd_channel *ch);
 

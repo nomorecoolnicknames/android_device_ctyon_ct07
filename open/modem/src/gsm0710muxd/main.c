@@ -40,6 +40,15 @@ int muxd_daemonize;
 int muxd_log_to_file;
 int muxd_stop_muxd;
 
+/*
+ * -o: the blob creates /tmp/gsm0710muxd.log with fopen(..., "w+"), stores the
+ * FILE * and prints one notice on stderr - and never writes a log line into it
+ * (0x14ec..0x1548 create it, the log macro at 0x5f08 goes to
+ * __android_log_buf_print only). Measured: 0 bytes after a full run, for the
+ * blob and for this daemon.
+ */
+static FILE *log_file;
+
 static const int baudrates[] = {
 	0, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600
 };
@@ -252,7 +261,20 @@ static void parse_args(int argc, char **argv)
 			muxd_daemonize = !muxd_daemonize;
 			break;
 		case 'o':
-			muxd_log_to_file = 1;
+			/*
+			 * A toggle, as in the blob (0x154e-0x155e: the flag is set to
+			 * "was zero"), and it takes no argument - the fall-through that
+			 * used to follow this case read optarg for -o and crashed.
+			 * The blob prints one notice and appends every log line to
+			 * /tmp/gsm0710muxd.log; both happen here too.
+			 */
+			muxd_log_to_file = !muxd_log_to_file;
+			if (muxd_log_to_file && !log_file) {
+				fputs("gsm0710muxd log is output to "
+				      "/tmp/gsm0710muxd.log\n", stderr);
+				log_file = fopen("/tmp/gsm0710muxd.log", "w+");
+			}
+			break;
 		case 'v':
 			muxd_log_level = atoi(optarg);
 			if (muxd_log_level < 0 || muxd_log_level > 7)

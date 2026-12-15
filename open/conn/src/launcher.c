@@ -83,6 +83,8 @@ struct wmt_patch_info {
 
 #define WMT_READ_CHUNK      255
 #define POWER_ON_RETRIES    20
+#define CHIP_ID_RETRY_MS    300
+#define OPEN_RETRY_MS       300
 #define POLL_TIMEOUT_MS     2000
 #define THREAD_NAME         "pwr_on_conn"
 
@@ -161,17 +163,40 @@ static void wait_for_driver_ready(void)
     }
 }
 
-static int query_chip_id(void)
+/*
+ * One chip-id round, blob 0x231c: the id stored in the property is looked up
+ * in the driver's own table first.  That table is searched with a binary
+ * search over three entries and none of them is an id this phone or its
+ * neighbours report (measured for 0x0321, 0x0335, 0x0337, 0x6735, 0x6755,
+ * 0x6572, 0x8127 and 0), so the driver is asked.  Only an answer above zero is
+ * written back to the property; 0 means the driver has not talked to the chip
+ * yet and -1 that the WMT task is not up, and neither is stored.
+ */
+static int chip_id_round(const char *stored, int *stored_id)
 {
-    int chip_id = 0;
-    int i;
+    char value[PROPERTY_VALUE_MAX];
+    int chip_id;
+    int ret;
 
-    /* Two attempts: the driver answers 0 before it has talked to the chip. */
-    for (i = 0; i < 2; i++) {
-        chip_id = ioctl(g_wmt_fd, WMT_IOCTL_WMT_QUERY_CHIPID, 0);
-        if (chip_id > 0)
-            break;
-    }
+    ALOGI("key:(%s)-value:(%s),chipId:0x%04x", CHIP_ID_PROP, stored,
+          *stored_id);
+
+    chip_id = ioctl(g_wmt_fd, WMT_IOCTL_WMT_QUERY_CHIPID, 0);
+    if (chip_id <= 0)
+        return chip_id;
+
+    ALOGI("chip id is 0x%x", chip_id);
+    ALOGI("chiId:0x%x, setting to property(%s)", chip_id, CHIP_ID_PROP);
+    snprintf(value, sizeof(value), "0x%04x", chip_id);
+    ret = property_set(CHIP_ID_PROP, value);
+    if (ret)
+        ALOGI("set property(%s) to %s failed,iRet:%d, errno:%d", CHIP_ID_PROP,
+              value, ret, errno);
+    else
+        ALOGI("set property(%s) to %s succeed.", CHIP_ID_PROP, value);
+
+    property_get(CHIP_ID_PROP, value, NULL);
+    ALOGI("chipIdProp:key(%s)value(%s)", CHIP_ID_PROP, value);
     return chip_id;
 }
 
@@ -274,7 +299,12 @@ static int read_patch_info(const char *path, int fw_version,
         ALOGE("seek failed");
         goto done;
     }
-    if (read(fd, &ver[0], 1) != 1 || read(fd, &ver[1], 1) != 1) {
+    /* Two reads, two messages, as in the blob (0x2b56 and 0x2b74). */
+    if (read(fd, &ver[0], 1) != 1) {
+        ALOGI("read patchVer1 failed!");
+        goto done;
+    }
+    if (read(fd, &ver[1], 1) != 1) {
         ALOGI("read patchVer failed!");
         goto done;
     }
@@ -319,6 +349,12 @@ static int cmd_search_patch(void)
     DIR *dir;
     int chip_id, fw_version;
     int total = 0;
+
+    /* Blob 0x2778: without a usable fd the handler refuses the command. */
+    if (g_wmt_fd <= 0) {
+        ALOGE("file descriptor is not valid");
+        return -1;
+    }
 
     chip_id = ioctl(g_wmt_fd, WMT_IOCTL_GET_CHIP_INFO, CHIP_INFO_CHIPID);
     if (chip_id == 0x0321 || chip_id == 0x0335 || chip_id == 0x0337)
@@ -464,30 +500,36 @@ int main(int argc, char **argv)
 
     wait_for_driver_ready();
 
-    g_wmt_fd = open(WMT_DEV, O_RDWR | O_NOCTTY);
-    if (g_wmt_fd < 0) {
+    /* Blob 0x11e8/0x120c: the node can be missing for a moment after the
+     * loader asked the kernel to run the driver init, so this retries for
+     * ever, 300 ms apart, and never gives up. */
+    for (;;) {
+        g_wmt_fd = open(WMT_DEV, O_RDWR | O_NOCTTY);
+        if (g_wmt_fd >= 0)
+            break;
         ALOGI("Can't open device node(%s) error:%d", WMT_DEV, errno);
-        return 1;
+        usleep(OPEN_RETRY_MS * 1000);
     }
     ALOGE("open device node succeed.(Node:%s, fd:%d)", WMT_DEV, g_wmt_fd);
 
     property_get(CHIP_ID_PROP, chip_id_str, NULL);
     chip_id = (int)strtoul(chip_id_str, NULL, 16);
-    ALOGI("key:(%s)-value:(%s),chipId:0x%04x", CHIP_ID_PROP, chip_id_str, chip_id);
 
-    chip_id = query_chip_id();
-    ALOGI("chip id is 0x%x", chip_id);
-    ALOGI("chiId:0x%x, setting to property(%s)", chip_id, CHIP_ID_PROP);
-    snprintf(chip_id_str, sizeof(chip_id_str), "0x%04x", chip_id);
-    ret = property_set(CHIP_ID_PROP, chip_id_str);
-    if (ret)
-        ALOGI("set property(%s) to %s failed,iRet:%d, errno:%d", CHIP_ID_PROP,
-              chip_id_str, ret, errno);
-    else
-        ALOGI("set property(%s) to %s succeed.", CHIP_ID_PROP, chip_id_str);
+    /* Blob 0x1230/0x1256: a round, and while the driver answers -1 sleep
+     * 300 ms and ask it directly once more; any other answer, 0 included,
+     * ends the wait and is used as it is. */
+    for (;;) {
+        int stored = chip_id;
 
-    property_get(CHIP_ID_PROP, chip_id_str, NULL);
-    ALOGI("chipIdProp:key(%s)value(%s)", CHIP_ID_PROP, chip_id_str);
+        chip_id = chip_id_round(chip_id_str, &stored);
+        if (chip_id >= 0)
+            break;
+        usleep(CHIP_ID_RETRY_MS * 1000);
+        chip_id = ioctl(g_wmt_fd, WMT_IOCTL_WMT_QUERY_CHIPID, 0);
+        ALOGI("chiId from kernel by ioctl:0x%04x", chip_id);
+        if (chip_id != -1)
+            break;
+    }
     ALOGI("chiId:0x%04x", chip_id);
 
     if (chip_id == 0x0321 || chip_id == 0x0335 || chip_id == 0x0337) {

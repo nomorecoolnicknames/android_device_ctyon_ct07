@@ -55,7 +55,7 @@ LOCAL_MODULE := ccci_mdinit
 LOCAL_MODULE_TAGS := optional
 LOCAL_MULTILIB := 32
 LOCAL_SRC_FILES := src/ccci_mdinit/ccci_mdinit.c
-LOCAL_SHARED_LIBRARIES := liblog libcutils
+LOCAL_SHARED_LIBRARIES := liblog libcutils libnvram
 LOCAL_CFLAGS := -Wall -Wno-unused-parameter -Wno-sign-compare
 include $(BUILD_EXECUTABLE)
 endif
