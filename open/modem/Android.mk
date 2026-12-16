@@ -55,7 +55,19 @@ LOCAL_MODULE := ccci_mdinit
 LOCAL_MODULE_TAGS := optional
 LOCAL_MULTILIB := 32
 LOCAL_SRC_FILES := src/ccci_mdinit/ccci_mdinit.c
-LOCAL_SHARED_LIBRARIES := liblog libcutils libnvram
+LOCAL_SHARED_LIBRARIES := liblog libcutils libnvram libaed libhardware_legacy
 LOCAL_CFLAGS := -Wall -Wno-unused-parameter -Wno-sign-compare
 include $(BUILD_EXECUTABLE)
+
+# The stock AEE library, for aee_system_exception() on an NVRAM wait timeout.
+include $(CLEAR_VARS)
+LOCAL_MODULE := libaed
+LOCAL_MODULE_TAGS := optional
+LOCAL_MULTILIB := 32
+LOCAL_MODULE_CLASS := SHARED_LIBRARIES
+LOCAL_MODULE_SUFFIX := .so
+LOCAL_CHECK_ELF_FILES := false
+LOCAL_STRIP_MODULE := false
+LOCAL_PREBUILT_MODULE_FILE := vendor/ctyon/ct07/proprietary/lib/libaed.so
+include $(BUILD_PREBUILT)
 endif

@@ -623,17 +623,26 @@ static void op_open(struct fs_req *q, struct fs_reply *r, bool with_out)
 	}
 
 	/*
-	 * The mode word is one bit wide, measured over 0..9, 16 and 32: 0 opens
-	 * read/write, every other value opens read-only.  The vendor daemon
-	 * never passes O_CREAT or O_TRUNC, so no mode value can create a file or
-	 * cut one short, and a name that does not exist answers FS_ERR_NOT_FOUND
-	 * for every mode.  Anything else we would have to guess, so an unknown
-	 * bit combination is a plain read-only open - the harmless direction.
+	 * The mode word, decoded from the ARM open handler (0x9d20..0x9d48):
+	 *   0                     -> O_RDWR
+	 *   bit 0x10000           -> O_RDWR | O_CREAT          (0x42)
+	 *   bit 0x20000           -> O_RDWR | O_CREAT | O_TRUNC (0x242),
+	 *                            overriding the 0x10000 case
+	 *   bit 0x10000000        -> add O_NONBLOCK (0x800)
+	 *   any other bits        -> ignored
+	 * Mode 0x1b0 (0660) is what the daemon passes as the create mode.
 	 */
-	flags = (mode == 0) ? O_RDWR : O_RDONLY;
+	if (mode == 0)
+		flags = O_RDWR;
+	else if (mode & 0x10000)
+		flags = O_RDWR | O_CREAT;
+	else
+		flags = O_RDONLY;
+	if (mode & 0x20000)
+		flags = O_RDWR | O_CREAT | O_TRUNC;
+	if (mode & 0x10000000)
+		flags |= O_NONBLOCK;
 
-	h = handle_get(1);	/* placeholder, replaced below */
-	error_again:
 	idx = handle_alloc();
 	if (idx < 0) {
 		reply_u32(r, idx);
@@ -642,18 +651,22 @@ static void op_open(struct fs_req *q, struct fs_reply *r, bool with_out)
 		return;
 	}
 	h = &handles[idx - 1];
-	h->fd = open(path, flags | O_CLOEXEC);
+	h->fd = open(path, flags, 0660);
 	if (h->fd < 0) {
-		int32_t code = (errno == ENOENT) ? FS_ERR_NOT_FOUND
-						 : FS_ERR_FAIL;
+		int e = errno;
+		int32_t code;
 
-		trace("Open: [error]fail open %s: %d\n", path, errno);
-		handle_close(h);
-		if (flags == O_RDWR && errno == EACCES) {
-			/* a read-only partition: open it read-only instead */
-			flags = O_RDONLY;
-			goto error_again;
+		/* errno -> FS code, the jump table at 0x142a0 (0x9e24..0x9e3c) */
+		switch (e) {
+		case ENOENT: code = FS_ERR_NOT_FOUND; break;   /* -9 */
+		case EACCES: code = FS_ERR_INVALID_PATH; break; /* -16 */
+		case EMFILE: code = -5; break;
+		default:
+			code = (e >= 2 && e <= 24) ? FS_ERR_FAIL : FS_ERR_FAIL;
+			break;
 		}
+		trace("Open: [error]fail open %s: %d\n", path, e);
+		handle_close(h);
 		reply_u32(r, code);
 		if (with_out)
 			reply_seg(r, tail, sizeof(tail));

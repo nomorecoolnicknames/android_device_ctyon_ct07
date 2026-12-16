@@ -23,12 +23,11 @@ when it is absent):
 | 1, 2 | **dual_ccci** `ccci_fs`: `mmap()` 81940 bytes of `/dev/ccci_fs` (5 buffers of `{ u32 fs_ops; u8 buf[16384]; }`), `ioctl(0x4b01)` returns the index of a pending request, `ioctl(0x80044b02)` sends `{ length, index }` | request payload sits at `buffer[index] + 4`, replies are written there and announced with SEND |
 | 3, 4, 5 | **ECCCI** `port_char.c`: one frame per `read()`/`write()` on `/dev/ccci_fs`, no `mmap`, no `'K'` ioctl | normal read/write |
 
-This kernel (`ref318`) is ECCCI and registers no `/sys/kernel/ccci/version`
-attribute (`ccci_core.c` adds only `boot`), so the vendor daemon takes the
-version-1 path, its `mmap()` of a character device without a `mmap` operation
-fails, and it uses the failed pointer: it dies before answering a single
-request. `tests/ccci_fsd/run.py` measures both halves of that (case `v1` and
-the main cases, which set the version node to 3). Our daemon implements the
+This kernel has the `ccci_util` sysfs group (`ccci_util_lib_sys.c:618`) and
+`version` returns `"3\n"` (`:150-161`), which selects the ECCCI transport. The
+`v1` case in `tests/ccci_fsd/run.py` removes the node as a counterfactual to
+show the blob's fallback: `mmap()` of the non-mappable char device returns an
+unchecked error pointer and the blob dies before answering a request. Our daemon implements the
 ECCCI transport only, because that is the one this kernel has.
 
 The payload is the same in both: in the dual variant the 16 bytes described in
@@ -226,21 +225,25 @@ Because the modem writes into `NVD_DATA` on every registration, keep a pristine
 copy: when a mainline experiment corrupts the NVRAM, restore it from
 `/var/lib/ct07-nvram-ro` (or from a tarball) instead of from the phone.
 
-## 4. Open modes — measured, one bit wide
+## 4. Open modes — three bits, decoded and measured
 
-The mode word carries no create and no truncate bit. Over 0..9, 16 and 32 the
-vendor daemon does exactly this:
+The mode word is translated by the blob's ARM open handler (`0x9d20..0x9d48`):
 
 ```
-mode 0        -> open(path, O_RDWR)
-mode anything -> open(path, O_RDONLY)
+mode 0             -> open(path, O_RDWR)
+bit 0x10000        -> O_RDWR | O_CREAT
+bit 0x20000        -> O_RDWR | O_CREAT | O_TRUNC (overrides 0x10000)
+bit 0x10000000     -> add O_NONBLOCK
+other non-zero     -> O_RDONLY (plus O_NONBLOCK if that bit)
 ```
 
-It never passes `O_CREAT` or `O_TRUNC`, and a name that does not exist answers
-`-9` for every mode, so **no mode value can create a file or shorten one**. That
-is what `tests/ccci_fsd/run.py` checks per mode against a 16-byte file and a
-missing name, for both daemons. Our daemon does the same, and any unknown bit
-falls on the read-only side.
+The create mode argument is `0660` (`0x1b0`); `O_CLOEXEC` is not added. The
+tests cover the full matrix `0..9, 16, 32, 0x10000..0x30000, 0x10000000,
+0x10010000, 0x20010000` on existing and missing names against the stock
+daemon, compare replies and the final tree byte for byte, and check the modes
+without a create bit leave a 16-byte file intact. Error mapping uses the
+blob's errno table: `ENOENT -> -9`, `EACCES -> -16`, `EMFILE -> -5`, every
+other errno `-> -18`.
 
 ## 5. Blobs whose layout is only partly known
 

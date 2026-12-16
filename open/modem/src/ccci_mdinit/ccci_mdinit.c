@@ -31,6 +31,9 @@ int __system_property_set(const char *name, const char *value);
 int NVM_GetFileDesc(int *fd, int lid, int *size, int *rec_size, char is_read);
 int NVM_CloseFileDesc(int fd);
 int NVM_GetLIDByName(char *name);
+int aee_system_exception(const char *mod, const char *file, int line,
+			 const char *fmt, ...);
+int release_wake_lock(const char *id);
 #else
 #define ANDROID_LOG_INFO 4
 #define ANDROID_LOG_ERROR 6
@@ -61,6 +64,7 @@ static const char *const md_monitor_dev[MD_DEV_MAX] = {
 #define CCCI_IOC_DO_MD_RST _IO(CCCI_IOC_MAGIC, 6)
 #define CCCI_IOC_SEND_RUN_TIME_DATA _IO(CCCI_IOC_MAGIC, 7)
 #define CCCI_IOC_GET_MD_INFO _IOR(CCCI_IOC_MAGIC, 8, unsigned int)
+#define CCCI_IOC_GET_MD_TYPE _IOR(CCCI_IOC_MAGIC, 31, unsigned int)
 #define CCCI_IOC_SEND_STOP_MD_REQUEST _IO(CCCI_IOC_MAGIC, 10)
 #define CCCI_IOC_SEND_START_MD_REQUEST _IO(CCCI_IOC_MAGIC, 11)
 #define CCCI_IOC_DO_STOP_MD _IO(CCCI_IOC_MAGIC, 12)
@@ -201,6 +205,12 @@ static int g_evdo_dt_support;
 static time_t g_bootup_time;
 static char g_tag[24];
 static int g_mon_fd = -1;
+/* Global flag set by the ready-state EE routine (FUN_000078b0+0x4): the next
+ * full BOOT_READY reports ril.mux.report.case=2 and clears it. */
+static int g_ee_reported;
+/* Set once the early-exception path has started emdlogger1; a later full
+ * BOOT_READY does not start it a second time. */
+static int g_mdlogger_started;
 
 static void logp(int prio, const char *fmt, ...)
 {
@@ -263,7 +273,8 @@ static int wait_for_property(const char *name, const char *want, int wait_msec)
 
 		if (n > 0 && (want == NULL || !strcmp(value, want)))
 			return 1;
-		usleep(100 * 1000);
+		if (i + 1 < loops)
+			usleep(100 * 1000);
 	}
 	logp(ANDROID_LOG_ERROR, "wait_for_property() failed!name:%s, desired_value:%s",
 	     name, want ? want : "(any)");
@@ -853,8 +864,6 @@ static void service_cmd(const char *cmd, const char *name, const char *prop,
 	if (n > 0 && !strcmp(value, want))
 		return;
 	wait_for_property(prop, want, wait_msec);
-	if (wait_msec >= 1000)
-		wait_for_property(prop, want, wait_msec);
 }
 
 static void start_service(const char *name, int wait_msec)
@@ -873,22 +882,66 @@ static void stop_service(const char *name, int wait_msec)
 	service_cmd("ctl.stop", name, prop, "stopped", wait_msec);
 }
 
-/* measured order at "stop all up layer service" */
-static void stop_up_layers(void)
+/*
+ * The stop sequence of a READY state (and of the flight-mode leave path):
+ * four services. Between gsm0710muxd and emdlogger1 the stock blob polls
+ * debug.md.reset for 6 x 50 ms when it is not set (the normal CT07 case).
+ * The three-service variant is what the bootup/init/reset states use; it
+ * does not touch emdlogger1 and has no debug.md.reset wait.
+ */
+static void stop_up_layers4(void)
 {
+	char buf[16];
+	int i;
+
 	logp(ANDROID_LOG_INFO, "stop all up layer service");
 	stop_service("ril-daemon-mtk", 300);
 	stop_service("ccci_fsd", 0);
 	stop_service("gsm0710muxd", 0);
+	if (prop_get("debug.md.reset", buf, "0") > 0 && !strcmp(buf, "0")) {
+		for (i = 0; i < 6; i++) {
+			prop_get("debug.md.reset", buf, "0");
+			if (strcmp(buf, "0"))
+				break;
+			usleep(50 * 1000);
+		}
+	}
 	stop_service("emdlogger1", 2000);
+	g_mdlogger_started = 0;
+	release_wake_lock("ccci_fsd");
+}
+
+static void stop_up_layers3(void)
+{
+	if (g_mdlogger_started) {
+		stop_up_layers4();
+		return;
+	}
+	logp(ANDROID_LOG_INFO, "stop all up layer service");
+	stop_service("ril-daemon-mtk", 300);
+	stop_service("ccci_fsd", 0);
+	stop_service("gsm0710muxd", 0);
+	release_wake_lock("ccci_fsd");
+}
+
+static void stop_fsd_only(void)
+{
+	stop_service("ccci_fsd", 0);
+	if (g_mdlogger_started) {
+		stop_service("emdlogger1", 2000);
+		g_mdlogger_started = 0;
+	}
+	release_wake_lock("ccci_fsd");
 }
 
 /* measured order at "start all ccci up layer services" */
 static void start_up_layers(void)
 {
 	logp(ANDROID_LOG_INFO, "start all ccci up layer services");
-	logp(ANDROID_LOG_INFO, "start mdlogger");
-	start_service("emdlogger1", 0);
+	if (!g_mdlogger_started) {
+		logp(ANDROID_LOG_INFO, "start mdlogger");
+		start_service("emdlogger1", 0);
+	}
 	logp(ANDROID_LOG_INFO, "Current muxd: %s, rild:%s", "gsm0710muxd",
 	     "ril-daemon-mtk");
 	start_service("gsm0710muxd", 2000);
@@ -912,8 +965,6 @@ static void publish_starttime(void)
 	char key[40], value[STARTTIME_LEN];
 	time_t now;
 
-	if (g_bootup_time == 0)
-		return;
 	time(&now);
 	snprintf(key, sizeof(key), "mtk.md%d.starttime", g_md + 1);
 	snprintf(value, sizeof(value), "%lds %s", (long)(now - g_bootup_time),
@@ -925,17 +976,14 @@ static void publish_starttime(void)
 /* CCCI_MD_MSG_BOOT_UP: hand the kernel the runtime data pointer. */
 static void boot_up(void)
 {
-	int tries;
-
 	record_bootup_time();
 	set_status(ST_BOOTUP);
 	logp(ANDROID_LOG_INFO, "modem boot up, set runtime data");
-	for (tries = 0; tries < 10; tries++) {
-		if (ccci_ioctl(CCCI_IOC_SEND_RUN_TIME_DATA, NULL) == 0)
-			return;
-		logp(ANDROID_LOG_ERROR, "Set runtime data fail, try again after 1s ");
-		sleep(1);
-	}
+	if (ccci_ioctl(CCCI_IOC_SEND_RUN_TIME_DATA, NULL) == 0)
+		return;
+	logp(ANDROID_LOG_ERROR, "Set runtime data fail, try again after 1s ");
+	sleep(1);
+	ccci_ioctl(CCCI_IOC_SEND_RUN_TIME_DATA, NULL);
 }
 
 /*
@@ -984,7 +1032,18 @@ static void notify_rild(void)
 static void exception(void)
 {
 	logp(ANDROID_LOG_ERROR, "CCCI_MD_MSG_EXCEPTION");
-	notify_rild();
+	if (g_status == ST_READY) {
+		g_ee_reported = 1;
+		notify_rild();
+	} else if (g_status == ST_BOOTUP || g_status == ST_RESET ||
+		   g_status == ST_INIT_DONE) {
+		logp(ANDROID_LOG_INFO,
+		     "start mdlogger when MD exception early happens at %s",
+		     g_status == ST_BOOTUP ? "boot_up_state" :
+		     g_status == ST_RESET ? "reset_state" : "init_done_state");
+		g_mdlogger_started = 1;
+		start_service("emdlogger1", 2000);
+	}
 }
 
 /*
@@ -1048,7 +1107,7 @@ static void sbp_code(void)
 
 static void ready(void)
 {
-	if (g_status == ST_BOOTUP || g_status == ST_INIT_DONE) {
+	if (g_status == ST_BOOTUP) {
 		logp(ANDROID_LOG_INFO, "modem ready");
 		/*
 		 * Measured order: mtk.md<md+1>.starttime first, then the status,
@@ -1057,10 +1116,60 @@ static void ready(void)
 		 */
 		publish_starttime();
 		set_status(ST_READY);
+		if (g_ee_reported) {
+			logp(ANDROID_LOG_INFO, "set ril.mux.report.case 2");
+			__system_property_set("ril.mux.report.case", "2");
+			g_ee_reported = 0;
+		}
 		if (!boot_mode_meta())
 			start_up_layers();
 		else
 			logp(ANDROID_LOG_INFO, "skip start up layer in meta mode");
+	} else {
+		/* BOOT_READY in any other state only updates the starttime. */
+		publish_starttime();
+	}
+}
+
+static void start_md_sequence(int report_active, int skip_delay)
+{
+	char v[16];
+
+	set_status(ST_RESET);
+	if (report_active) {
+		unsigned int type = 0;
+
+		if (ioctl(g_mon_fd, CCCI_IOC_GET_MD_TYPE, &type) == 0) {
+			snprintf(v, sizeof(v), "%u", type);
+			__system_property_set("ril.active.md", v);
+		} else {
+			logp(ANDROID_LOG_ERROR,
+			     "[Active MD]get md type fail: %d(%d)", -1, errno);
+		}
+	}
+	start_service("ccci_fsd", 2000);
+	if (!skip_delay)
+		sleep(1);
+	logp(ANDROID_LOG_INFO, "Begin to start md");
+	mdlog_boot_data();
+	while (ccci_ioctl(CCCI_IOC_DO_START_MD, NULL) != 0) {
+		logp(ANDROID_LOG_ERROR,
+		     "Triggert modem reset ioctl fail, try again after 1s");
+		sleep(1);
+	}
+}
+
+/* Wait for ril.getccci.response: 5 polls 100 ms apart in the stock blob. */
+static void wait_rild_response(void)
+{
+	char buf[16];
+	int i;
+
+	for (i = 0; i < 5; i++) {
+		if (prop_get("ril.getccci.response", buf, NULL) > 0)
+			return;
+		if (i + 1 < 5)
+			usleep(100 * 1000);
 	}
 }
 
@@ -1137,17 +1246,15 @@ static void monitor_loop(void)
 			break;
 		case CCCI_MD_MSG_CFG_UPDATE:
 			logp(ANDROID_LOG_INFO, "CFG UPDATE: 0x%x", hdr.reserved);
-			/*
-			 * ccci_setting_update, FUN_00006568: read the kernel's
-			 * settings back and write them to /data/ccci_cfg. On
-			 * this phone this message arrives *because* of the
-			 * daemon's own CCCI_IOC_UPDATE_SIM_SLOT_CFG, twice per
-			 * boot, so the file gets written on a first boot.
-			 */
 			setting_update();
 			break;
 		case CCCI_MD_MSG_BOOT_UP:
-			boot_up();
+			if (g_status == ST_INIT_DONE || g_status == ST_RESET) {
+				boot_up();
+			} else {
+				record_bootup_time();
+				logp(ANDROID_LOG_INFO, "Ignore msg:%08x", hdr.data[1]);
+			}
 			break;
 		case CCCI_MD_MSG_BOOT_READY:
 			ready();
@@ -1156,72 +1263,128 @@ static void monitor_loop(void)
 			exception();
 			break;
 		case CCCI_MD_MSG_RESET:
+			switch (g_status) {
+			case ST_READY:
+				logp(ANDROID_LOG_INFO,
+				     "reset modem at boot ready state");
+				set_status(ST_WAIT_RESET);
+				if (!boot_mode_meta()) {
+					reset_wait_property();
+					if (ioctl(g_mon_fd, CCCI_IOC_DO_STOP_MD, 0) < 0)
+						logp(ANDROID_LOG_ERROR, "Stop md fail");
+					stop_up_layers4();
+				}
+				break;
+			case ST_BOOTUP:
+				logp(ANDROID_LOG_INFO,
+				     "reset modem at boot up state");
+				set_status(ST_WAIT_RESET);
+				if (!boot_mode_meta()) {
+					reset_wait_property();
+					if (ioctl(g_mon_fd, CCCI_IOC_DO_STOP_MD, 0) < 0)
+						logp(ANDROID_LOG_ERROR, "Stop md fail");
+					stop_fsd_only();
+				}
+				break;
+			case ST_STOP:
+				start_md_sequence(0, 0);
+				break;
+			default:
+				logp(ANDROID_LOG_INFO, "Ignore msg:%08x", hdr.data[1]);
+				break;
+			}
+			break;
 		case CCCI_MD_MSG_RESET_RETRY:
-			/*
-			 * Measured (case 10): "wait to reset", "reset modem at
-			 * boot ready state", the debug.md.reset.wait property,
-			 * CCCI_IOC_DO_STOP_MD - *not* MD_RESET, because the
-			 * kernel has already reset the modem and is telling us
-			 * so (port_char.c:568 and modem_cldma.c:1794 send this
-			 * message *after* a reset) - then the upper layers are
-			 * taken down. Round 3 sent CCCI_IOC_MD_RESET here, which
-			 * would reset a modem that is already reset.
-			 */
-			set_status(ST_WAIT_RESET);
-			logp(ANDROID_LOG_INFO, "reset modem at boot ready state");
-			reset_wait_property();
-			if (ioctl(g_mon_fd, CCCI_IOC_DO_STOP_MD, 0) < 0)
-				logp(ANDROID_LOG_ERROR, "Stop md fail");
-			stop_up_layers();
+			if (g_status == ST_RESET || g_status == ST_INIT_DONE) {
+				set_status(ST_WAIT_RESET);
+				if (!boot_mode_meta())
+					stop_up_layers3();
+			} else {
+				logp(ANDROID_LOG_INFO, "Ignore msg:%08x", hdr.data[1]);
+			}
 			break;
 		case CCCI_MD_MSG_READY_TO_RESET:
-			if (g_status == ST_WAIT_STOP) {
-				/*
-				 * Measured: a stop needs no ioctl - the services
-				 * are already down and the kernel stops the
-				 * modem when the last user closes the port.
-				 */
+			if (g_status == ST_WAIT_RESET) {
+				logp(ANDROID_LOG_INFO,
+				     "All up layer ready, begin to reset");
+				start_md_sequence(1, 1);
+			} else if (g_status == ST_WAIT_STOP) {
 				logp(ANDROID_LOG_INFO,
 				     "All up layer ready, the stop is complete");
 				set_status(ST_STOP);
 			} else {
-				logp(ANDROID_LOG_INFO, "All up layer ready, begin to reset");
-				if (ccci_ioctl(CCCI_IOC_MD_RESET, NULL) != 0) {
-					sleep(1);
-					ccci_ioctl(CCCI_IOC_MD_RESET, NULL);
-				}
-				set_status(ST_RESET);
+				logp(ANDROID_LOG_INFO, "Ignore msg:%08x", hdr.data[1]);
 			}
 			break;
 		case CCCI_MD_MSG_STOP_MD_REQUEST:
-			logp(ANDROID_LOG_INFO, "stop modem at boot ready state");
-			set_status(ST_WAIT_STOP);
-			(void)boot_mode_meta();
-			stop_up_layers();
+			switch (g_status) {
+			case ST_READY:
+				logp(ANDROID_LOG_INFO,
+				     "stop modem at boot ready state");
+				set_status(ST_WAIT_STOP);
+				if (!boot_mode_meta())
+					stop_up_layers4();
+				break;
+			case ST_BOOTUP:
+				logp(ANDROID_LOG_INFO,
+				     "stop modem at boot up state");
+				set_status(ST_WAIT_STOP);
+				if (!boot_mode_meta())
+					stop_up_layers3();
+				break;
+			case ST_RESET:
+				set_status(ST_WAIT_STOP);
+				if (!boot_mode_meta())
+					stop_up_layers3();
+				break;
+			case ST_INIT_DONE:
+				set_status(ST_WAIT_STOP);
+				if (!boot_mode_meta())
+					stop_up_layers3();
+				break;
+			case ST_WAIT_RESET:
+				set_status(ST_STOP);
+				break;
+			default:
+				logp(ANDROID_LOG_INFO, "Ignore msg:%08x", hdr.data[1]);
+				break;
+			}
 			break;
 		case CCCI_MD_MSG_START_MD_REQUEST:
-			logp(ANDROID_LOG_INFO, "start modem at stop state");
-			set_status(ST_RESET);
-			start_service("ccci_fsd", 2000);
-			logp(ANDROID_LOG_INFO, "Begin to start md");
-			mdlog_boot_data();
-			if (ccci_ioctl(CCCI_IOC_DO_START_MD, NULL) != 0) {
-				sleep(1);
-				ccci_ioctl(CCCI_IOC_DO_START_MD, NULL);
+			if (g_status == ST_STOP) {
+				logp(ANDROID_LOG_INFO, "start modem at stop state");
+				start_md_sequence(0, 0);
+			} else {
+				logp(ANDROID_LOG_INFO, "Ignore msg:%08x", hdr.data[1]);
 			}
 			break;
 		case CCCI_MD_MSG_BOOT_TIMEOUT:
-			logp(ANDROID_LOG_ERROR, "Ignore time out message");
+			if (g_status == ST_BOOTUP) {
+				set_status(ST_WAIT_RESET);
+				if (!boot_mode_meta())
+					stop_up_layers3();
+			} else {
+				logp(ANDROID_LOG_INFO, "Ignore time out message");
+			}
+			break;
+		case CCCI_MD_MSG_ENTER_FLIGHT_MODE:
+			if (g_status == ST_READY) {
+				set_status(ST_FLIGHT);
+				stop_fsd_only();
+			} else {
+				logp(ANDROID_LOG_INFO, "Ignore msg:%08x", hdr.data[1]);
+			}
+			break;
+		case CCCI_MD_MSG_LEAVE_FLIGHT_MODE:
+			if (g_status == ST_FLIGHT) {
+				set_status(ST_WAIT_RESET);
+				wait_rild_response();
+				stop_up_layers4();
+			} else {
+				logp(ANDROID_LOG_INFO, "Ignore msg:%08x", hdr.data[1]);
+			}
 			break;
 		default:
-			/*
-			 * Includes CCCI_MD_MSG_ENTER_FLIGHT_MODE and
-			 * ..._LEAVE_FLIGHT_MODE: measured, the blob ignores both
-			 * in the ready and in the reset state ("Ignore
-			 * msg:faf5000a at reset_state_handler"), and this daemon
-			 * has no measured way to enter the flightmode state, so
-			 * claiming a flight handler here would be invention.
-			 */
 			logp(ANDROID_LOG_INFO, "Ignore msg:%08x", hdr.data[1]);
 			break;
 		}
@@ -1275,9 +1438,12 @@ int main(int argc, char **argv)
 	} else {
 		logp(ANDROID_LOG_INFO, "unencrypted!!");
 	}
-	if (!wait_for_property("service.nvram_init", "Ready", 30000))
+	if (!wait_for_property("service.nvram_init", "Ready", 30000)) {
 		logp(ANDROID_LOG_ERROR,
 		     "Get nvram restore ready fail! Warning for nvram!");
+		aee_system_exception(g_tag, "external.ccci_mdinit", 1,
+				     "Nvram restore is not completed and blocked md to boot!");
+	}
 
 	set_status(ST_INIT_DONE);
 
