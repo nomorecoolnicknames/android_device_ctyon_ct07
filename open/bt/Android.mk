@@ -10,6 +10,7 @@ include $(CLEAR_VARS)
 LOCAL_MODULE := libbt-vendor
 LOCAL_MODULE_TAGS := optional
 LOCAL_MULTILIB := 32
+LOCAL_CPP_EXTENSION := .cc
 LOCAL_SRC_FILES := bt_vendor_lib.cc bt_radio.cc
 LOCAL_SHARED_LIBRARIES := libcutils liblog libnvram
 LOCAL_CFLAGS := -Wall -Wno-unused-parameter
