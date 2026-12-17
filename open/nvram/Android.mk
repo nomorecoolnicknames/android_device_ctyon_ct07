@@ -62,6 +62,28 @@ LOCAL_SHARED_LIBRARIES := liblog libcutils libnvram libcustom_nvram libnvram_sec
 LOCAL_CFLAGS := -Wall -Wno-unused-parameter
 include $(BUILD_EXECUTABLE)
 
+# The NVRAM binder service and its client library (camera libraries link the
+# client).  Writes to identity records are refused (re-nvram spec).
+include $(CLEAR_VARS)
+LOCAL_MODULE := libnvramagentclient
+LOCAL_MODULE_TAGS := optional
+LOCAL_MULTILIB := 32
+LOCAL_SRC_FILES := src/libnvramagentclient/INvRAMAgent.cpp src/libnvramagentclient/NvRAMAgentClient.cpp
+LOCAL_C_INCLUDES := $(LOCAL_PATH)/include
+LOCAL_SHARED_LIBRARIES := liblog libcutils libutils libbinder libnvram
+LOCAL_CPPFLAGS := -std=gnu++17 -fno-rtti -Wall
+include $(BUILD_SHARED_LIBRARY)
+
+include $(CLEAR_VARS)
+LOCAL_MODULE := nvram_agent_binder
+LOCAL_MODULE_TAGS := optional
+LOCAL_MULTILIB := 32
+LOCAL_SRC_FILES := src/nvram_agent_binder/NvRAMAgent.cpp src/nvram_agent_binder/main.cpp src/libnvramagentclient/INvRAMAgent.cpp
+LOCAL_C_INCLUDES := $(LOCAL_PATH)/include
+LOCAL_SHARED_LIBRARIES := liblog libcutils libutils libbinder libnvram
+LOCAL_CPPFLAGS := -std=gnu++17 -fno-rtti -Wall
+include $(BUILD_EXECUTABLE)
+
 include $(CLEAR_VARS)
 LOCAL_MODULE := libfile_op
 LOCAL_MODULE_TAGS := optional
