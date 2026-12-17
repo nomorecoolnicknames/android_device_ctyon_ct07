@@ -180,3 +180,7 @@ TARGET_LD_SHIM_LIBS := \
 
 # Stock M blobs: their DT_NEEDED lists are not mirrored in the prebuilt modules.
 BUILD_BROKEN_PREBUILT_ELF_FILES := true
+
+# mtk-oss generates a few tables at build time from the stock blobs.
+# mtkoss-sysroot/system points at vendor/ctyon/ct07/proprietary.
+MTKOSS_SYSROOT := device/bird/ct07/mtkoss-sysroot
