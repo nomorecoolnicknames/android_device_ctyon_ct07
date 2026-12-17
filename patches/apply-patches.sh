@@ -33,10 +33,12 @@ for dir in $(cd "$PATCHES" && find . -name '*.patch' -printf '%h\n' | sort -u); 
     if [ "${CT07_PATCH_SET:-lineage-18.1}" != lineage-16.0 ]; then
         echo "== $project (patch -p1)"
         for patch in "$PATCHES/$project"/*.patch; do
-            if patch -p1 -s -f --dry-run -d "$repo" < "$patch" > /dev/null 2>&1; then
-                patch -p1 -s -f -d "$repo" < "$patch" && echo "   applied: $(basename "$patch")"
-            elif patch -p1 -R -s -f --dry-run -d "$repo" < "$patch" > /dev/null 2>&1; then
+            # Check "already applied" first: a patch that only adds lines can
+            # apply a second time when its context is still there.
+            if patch -p1 -R -s -f --dry-run -d "$repo" < "$patch" > /dev/null 2>&1; then
                 echo "   already: $(basename "$patch")"
+            elif patch -p1 -s -f --dry-run -d "$repo" < "$patch" > /dev/null 2>&1; then
+                patch -p1 -s -f -d "$repo" < "$patch" && echo "   applied: $(basename "$patch")"
             else
                 echo "!! failed: $project/$(basename "$patch")" >&2
                 failed=1
