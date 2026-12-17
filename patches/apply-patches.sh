@@ -32,13 +32,18 @@ for dir in $(cd "$PATCHES" && find . -name '*.patch' -printf '%h\n' | sort -u); 
     repo="$ROOT/$project"
     if [ "${CT07_PATCH_SET:-lineage-18.1}" != lineage-16.0 ]; then
         echo "== $project (patch -p1)"
+        # .ct07-patches lists the patches applied to this project. A patch that
+        # only adds lines can apply a second time, and a later patch on the same
+        # lines hides an earlier one from the reverse check, so the list decides.
+        stamp="$repo/.ct07-patches"
         for patch in "$PATCHES/$project"/*.patch; do
-            # Check "already applied" first: a patch that only adds lines can
-            # apply a second time when its context is still there.
-            if patch -p1 -R -s -f --dry-run -d "$repo" < "$patch" > /dev/null 2>&1; then
-                echo "   already: $(basename "$patch")"
+            name="$(basename "$patch")"
+            if [ -f "$stamp" ] && grep -qxF "$name" "$stamp"; then
+                echo "   already: $name"
+            elif patch -p1 -R -s -f --dry-run -d "$repo" < "$patch" > /dev/null 2>&1; then
+                echo "   already: $name" && echo "$name" >> "$stamp"
             elif patch -p1 -s -f --dry-run -d "$repo" < "$patch" > /dev/null 2>&1; then
-                patch -p1 -s -f -d "$repo" < "$patch" && echo "   applied: $(basename "$patch")"
+                patch -p1 -s -f -d "$repo" < "$patch" && echo "   applied: $name" && echo "$name" >> "$stamp"
             else
                 echo "!! failed: $project/$(basename "$patch")" >&2
                 failed=1
