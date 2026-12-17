@@ -28,12 +28,13 @@
 /* The device mask the blob reports.  Bits as decoded in SPEC.md. */
 #define CT07_SUPPORTED_DEVICES 0xca103cffu
 
-int ct07_open_output_stream(ct07_hal *h, audio_devices_t devices, audio_output_flags_t flags,
-                            struct audio_config *config, struct audio_stream_out **out);
+int ct07_open_output_stream(ct07_hal *h, audio_io_handle_t handle, audio_devices_t devices,
+                            audio_output_flags_t flags, struct audio_config *config,
+                            struct audio_stream_out **out);
 void ct07_close_output_stream(ct07_hal *h, struct audio_stream_out *s);
-int ct07_open_input_stream(ct07_hal *h, audio_devices_t devices, struct audio_config *config,
-                           audio_stream_in_t **in, audio_input_flags_t flags,
-                           audio_source_t source);
+int ct07_open_input_stream(ct07_hal *h, audio_io_handle_t handle, audio_devices_t devices,
+                           struct audio_config *config, audio_stream_in_t **in,
+                           audio_input_flags_t flags, audio_source_t source);
 void ct07_close_input_stream(ct07_hal *h, struct audio_stream_in *s);
 
 /* ---------------------------------------------------------- device level */
@@ -169,30 +170,46 @@ static int adev_set_mode(struct audio_hw_device *dev, audio_mode_t mode)
         return 0;
     }
     switch (mode) {
-    case AUDIO_MODE_IN_CALL:
+    case AUDIO_MODE_IN_CALL: {
+        audio_devices_t call_dev;
         if (!h->speech)
             h->speech = speech_open();
+        /* A music stream open when the call starts is stopped and its path
+         * turned off by the blob (measured in call_over_music: PCM close,
+         * amplifiers off, then Speech_MD_USAGE); the stream object stays and
+         * its next write after the call reopens the PCM and the path.  The
+         * blob then brings the same output device up for the call and applies
+         * the current voice volume to it. */
+        call_dev = ct07_suspend_outputs_for_call(h);
         call_link_open(h);
         /* The blob sends "speech on" last: sidetone, modem rate, parameters,
          * enhancement mask, speech mode, then 0x2f20 (**[blob log]**, scenario
          * voice_headset: 0x2f76, 0x2f04, 0x2f10, …, 0x2f24, 0x2f22, 0x2f20). */
         speech_set_mode(h->speech, mode);
         speech_on(h->speech);
+        if (call_dev != AUDIO_DEVICE_NONE) {
+            routes_output_on(h, call_dev);
+            volume_apply_voice(h, call_dev, h->voice_volume);
+        }
         break;
+    }
     default:
         if (h->mode == AUDIO_MODE_IN_CALL) {
+            audio_devices_t dev = h->outs ? h->outs->device : AUDIO_DEVICE_NONE;
+            if (dev != AUDIO_DEVICE_NONE)
+                routes_output_off(h, dev);
             call_link_close(h);
             speech_off(h->speech);
-            speech_close(h->speech);
-            h->speech = NULL;
-            /* The blob re-applies the master volume for the devices it is not
-             * on once the call is over ("setMasterVolume v = 1.000000 mode = 0
-             * devices = 0x0", which writes the headset, line-out and speaker
-             * gains again).  The blob logs the device it applies for on that
-             * call: "setMasterVolume v = 1.000000 mode = 0 devices = 0x0", so
-             * the device argument is 0 and it takes its dual-device path
-             * (**[blob log]**, scenario voice_*). */
-            volume_apply_master(h, AUDIO_DEVICE_NONE, h->master_volume);
+            speech_set_mode_state(h->speech, mode);
+            /* The speech messenger is opened once at device open and stays
+             * open across calls (measured: one /dev/ccci_aud open and one
+             * 0x2f76 handshake for two calls, two_calls).  SpeechOff ends the
+             * call; closing the port would make the next setMode() wait for
+             * the modem again. */
+            /* The blob re-applies the master volume for the stream's device
+             * (or the dual-device path when no stream is open):
+             * "setMasterVolume v = 1.000000 mode = 0". */
+            volume_apply_master(h, dev, h->master_volume);
         }
         break;
     }
@@ -257,10 +274,9 @@ static size_t adev_get_input_buffer_size(const struct audio_hw_device *dev,
 {
     (void)dev;
     (void)config;
-    /* One 1024-frame period of 32-bit frames, 2 channels - the same shape the
-     * blob reports for output (8192).  Whether the blob's input value matches
-     * is not measured yet; see NOTES.md. */
-    return 1024 * 4 * 2;
+    /* Measured on the blob for 8/16/44.1/48/96/192 kHz, mono and stereo:
+     * the wrapper always answers 1024. */
+    return 1024;
 }
 
 static int adev_open_output_stream(struct audio_hw_device *dev, audio_io_handle_t handle,
@@ -268,9 +284,8 @@ static int adev_open_output_stream(struct audio_hw_device *dev, audio_io_handle_
                                    struct audio_config *config,
                                    struct audio_stream_out **stream_out, const char *address)
 {
-    (void)handle;
     (void)address;
-    return ct07_open_output_stream((ct07_hal *)dev, devices, flags, config, stream_out);
+    return ct07_open_output_stream((ct07_hal *)dev, handle, devices, flags, config, stream_out);
 }
 
 static void adev_close_output_stream(struct audio_hw_device *dev,
@@ -285,9 +300,8 @@ static int adev_open_input_stream(struct audio_hw_device *dev, audio_io_handle_t
                                   audio_input_flags_t flags, const char *address,
                                   audio_source_t source)
 {
-    (void)handle;
     (void)address;
-    return ct07_open_input_stream((ct07_hal *)dev, devices, config, stream_in, flags, source);
+    return ct07_open_input_stream((ct07_hal *)dev, handle, devices, config, stream_in, flags, source);
 }
 
 static void adev_close_input_stream(struct audio_hw_device *dev, struct audio_stream_in *stream_in)
@@ -305,20 +319,16 @@ static int adev_get_microphones(const struct audio_hw_device *dev,
     return 0;
 }
 
-static int adev_get_master_mute(struct audio_hw_device *dev, bool *muted)
+/* The blob's dumpState() returns 0 (measured in the device scenario).  It has
+ * no state worth printing beyond the framework's own dump. */
+static int adev_dump(const struct audio_hw_device *dev, int fd)
 {
     (void)dev;
-    *muted = false;
+    (void)fd;
     return 0;
 }
 
 /* ------------------------------------------------------------- patches */
-
-struct ct07_patch {
-    audio_patch_handle_t id;
-    unsigned int sources;
-    unsigned int sinks;
-};
 
 static int adev_create_audio_patch(struct audio_hw_device *dev, unsigned int num_sources,
                                    const struct audio_port_config *sources,
@@ -327,29 +337,85 @@ static int adev_create_audio_patch(struct audio_hw_device *dev, unsigned int num
                                    audio_patch_handle_t *handle)
 {
     ct07_hal *h = (ct07_hal *)dev;
-    static audio_patch_handle_t next = 1;
+    int is_out = 0, rc = 0;
+    audio_io_handle_t sh = 0;
+    audio_devices_t device = AUDIO_DEVICE_NONE;
+    audio_source_t source = AUDIO_SOURCE_DEFAULT;
 
-    (void)h;
-    if (!handle)
+    if (!handle || !sources || !sinks || num_sources == 0 || num_sinks == 0)
         return -EINVAL;
+
+    /*
+     * Android 11 routes AudioFlinger streams with the device-level patch API
+     * (version 3.0).  Output: mix source -> device sink.  Input: device
+     * source -> mix sink.  The mix port's handle identifies the stream.
+     */
+    if (sources[0].type == AUDIO_PORT_TYPE_MIX &&
+        sinks[0].type == AUDIO_PORT_TYPE_DEVICE) {
+        is_out = 1;
+        sh = sources[0].ext.mix.handle;
+        for (unsigned i = 0; i < num_sinks; i++)
+            device |= sinks[i].ext.device.type;
+    } else if (sources[0].type == AUDIO_PORT_TYPE_DEVICE &&
+               sinks[0].type == AUDIO_PORT_TYPE_MIX) {
+        is_out = 0;
+        sh = sinks[0].ext.mix.handle;
+        device = sources[0].ext.device.type;
+        source = sinks[0].ext.mix.usecase.source;
+    } else {
+        /* device-to-device patch (telephony etc.): no local stream to route */
+        device = AUDIO_DEVICE_NONE;
+    }
+
+    pthread_mutex_lock(&h->lock);
     if (*handle == AUDIO_PATCH_HANDLE_NONE)
-        *handle = next++;
-    ALOGI("create_audio_patch %d: %u source(s), %u sink(s)", *handle, num_sources, num_sinks);
-    return 0;
+        *handle = h->next_patch++;
+    else if (h->next_patch <= *handle)
+        h->next_patch = *handle + 1;
+    if (h->npatches < (int)(sizeof(h->patches) / sizeof(h->patches[0]))) {
+        struct ct07_patch *p = &h->patches[h->npatches++];
+        p->id = *handle;
+        p->is_out = is_out;
+        p->stream_handle = sh;
+        p->device = device;
+        p->source = source;
+    }
+    pthread_mutex_unlock(&h->lock);
+
+    if (device != AUDIO_DEVICE_NONE) {
+        if (is_out)
+            rc = ct07_patch_route_output(h, sh, device);
+        else
+            rc = ct07_patch_route_input(h, sh, device, source);
+    }
+    ALOGI("create_audio_patch %d: %s %#x stream %d -> rc=%d", *handle,
+          is_out ? "out" : "in", device, sh, rc);
+    return rc;
 }
 
 static int adev_release_audio_patch(struct audio_hw_device *dev, audio_patch_handle_t handle)
 {
-    (void)dev;
-    ALOGI("release_audio_patch %d", handle);
-    return 0;
+    ct07_hal *h = (ct07_hal *)dev;
+    int found = 0;
+
+    pthread_mutex_lock(&h->lock);
+    for (int i = 0; i < h->npatches; i++) {
+        if (h->patches[i].id == handle) {
+            h->patches[i] = h->patches[--h->npatches];
+            found = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&h->lock);
+    ALOGI("release_audio_patch %d: %s", handle, found ? "ok" : "unknown");
+    return found ? 0 : -EINVAL;
 }
 
 static int adev_get_audio_port(struct audio_hw_device *dev, struct audio_port *port)
 {
     (void)dev;
     (void)port;
-    return 0;
+    return -ENOSYS;             /* measured: the blob answers -38 */
 }
 
 static int adev_set_audio_port_config(struct audio_hw_device *dev,
@@ -357,7 +423,7 @@ static int adev_set_audio_port_config(struct audio_hw_device *dev,
 {
     (void)dev;
     (void)config;
-    return 0;
+    return -ENOSYS;             /* measured: the blob answers -38 */
 }
 
 /* ------------------------------------------------------------- lifecycle */
@@ -397,15 +463,16 @@ static int adev_open(const hw_module_t *module, const char *name, hw_device_t **
     h->device.open_input_stream = adev_open_input_stream;
     h->device.close_input_stream = adev_close_input_stream;
     h->device.get_microphones = adev_get_microphones;
-    h->device.dump = NULL;                 /* as the blob */
+    h->device.dump = adev_dump;            /* returns 0, as the blob */
     h->device.set_master_mute = NULL;      /* as the blob */
-    h->device.get_master_mute = adev_get_master_mute;
+    h->device.get_master_mute = NULL;      /* as the blob (old layout has no slot) */
     h->device.create_audio_patch = adev_create_audio_patch;
     h->device.release_audio_patch = adev_release_audio_patch;
     h->device.get_audio_port = adev_get_audio_port;
     h->device.set_audio_port_config = adev_set_audio_port_config;
 
     h->mode = AUDIO_MODE_NORMAL;
+    h->next_patch = 1;
     h->master_volume = 1.0f;
     h->voice_volume = 1.0f;
 
@@ -421,6 +488,9 @@ static int adev_open(const hw_module_t *module, const char *name, hw_device_t **
      * packet is sent at start-up (measured: one 0x2f76 packet at device open in
      * every scenario). */
     h->speech = speech_open();
+    /* The blob writes the VOW configuration after the speech messenger has
+     * opened (measured order in the device trace). */
+    routes_vow_init(h);
 
     *device = &h->device.common;
     ALOGI("opened (mixer %p, xml %p)", (void *)h->mixer, (void *)h->cfg);

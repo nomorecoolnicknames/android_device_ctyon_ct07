@@ -81,10 +81,10 @@ static uint32_t out_get_sample_rate(const struct audio_stream *s)
 
 static int out_set_sample_rate(struct audio_stream *s, uint32_t rate)
 {
-    ct07_stream_out *o = (ct07_stream_out *)s;
-    if (o->running)
-        return -EBUSY;
-    o->cfg.rate = rate;
+    /* Measured: the blob accepts the call (0) but keeps its original rate
+     * (get_sample_rate still reports 44100 after set_sample_rate(48000)). */
+    (void)s;
+    (void)rate;
     return 0;
 }
 
@@ -111,11 +111,9 @@ static audio_format_t out_get_format(const struct audio_stream *s)
 
 static int out_set_format(struct audio_stream *s, audio_format_t format)
 {
-    ct07_stream_out *o = (ct07_stream_out *)s;
-    if (o->running)
-        return -EBUSY;
-    if (format != AUDIO_FORMAT_PCM_16_BIT)
-        return -EINVAL;
+    /* Measured: 0 for 16-, 8- and 24-bit, and get_format() still says 16-bit. */
+    (void)s;
+    (void)format;
     return 0;
 }
 
@@ -196,11 +194,28 @@ static int out_set_parameters(struct audio_stream *s, const char *kv)
     return 0;
 }
 
+static char *parameters_reply(const char *keys)
+{
+    size_t n;
+    char *r;
+    if (!keys)
+        return strdup("");
+    if (strchr(keys, '='))
+        return strdup(keys);
+    n = strlen(keys);
+    r = malloc(n + 2);
+    if (!r)
+        return NULL;
+    memcpy(r, keys, n);
+    r[n] = '=';
+    r[n + 1] = 0;
+    return r;
+}
+
 static char *out_get_parameters(const struct audio_stream *s, const char *keys)
 {
     (void)s;
-    (void)keys;
-    return strdup("");
+    return parameters_reply(keys);
 }
 
 static int out_add_audio_effect(const struct audio_stream *s, effect_handle_t e)
@@ -304,9 +319,11 @@ static ssize_t out_write(struct audio_stream_out *s, const void *buffer, size_t 
             if (rc == -EPIPE) {
                 pcm_prepare(pcm);
             } else if (rc == -EBADFD || rc == -ENODEV) {
-                pcm_close(pcm);
-                o->pcm = NULL;
-                o->running = false;
+                /* Tear the path down with the dead PCM so the reference
+                 * count matches what the next write will bring back up. */
+                pthread_mutex_lock(&o->hal->lock);
+                out_path_off_locked(o);
+                pthread_mutex_unlock(&o->hal->lock);
             }
             pthread_mutex_unlock(&o->lock);
             return rc == -ENODEV ? -ENODEV : -EIO;
@@ -321,51 +338,53 @@ static ssize_t out_write(struct audio_stream_out *s, const void *buffer, size_t 
 static int out_get_render_position(const struct audio_stream_out *s, uint32_t *frames)
 {
     (void)s;
-    *frames = 0;
-    return 0;
+    /* Measured on the blob: -ENOSYS, and frames is cleared. */
+    if (frames)
+        *frames = 0;
+    return -ENOSYS;
 }
 
 static int out_get_next_write_timestamp(const struct audio_stream_out *s, int64_t *ts)
 {
     (void)s;
-    *ts = 0;
-    return -EINVAL;
+    (void)ts;           /* measured: the blob leaves the caller's value alone */
+    return -ENOSYS;
 }
 
 static int out_get_presentation_position(const struct audio_stream_out *s, uint64_t *frames,
                                          struct timespec *ts)
 {
-    const ct07_stream_out *o = (const ct07_stream_out *)s;
-    unsigned int avail = 0;
-    if (o->pcm && !pcm_get_htimestamp(o->pcm, &avail, ts)) {
+    (void)s;
+    (void)ts;
+    /* Measured on the blob: -ENOSYS, frames cleared, timestamp untouched. */
+    if (frames)
         *frames = 0;
-        return 0;
-    }
-    *frames = 0;
-    return -EINVAL;
+    return -ENOSYS;
 }
 
 static int out_pause(struct audio_stream_out *s)
 {
-    return out_standby(&s->common);
+    (void)s;
+    return -ENOSYS;     /* measured on the blob */
 }
 
 static int out_resume(struct audio_stream_out *s)
 {
     (void)s;
-    return 0;
+    return -ENOSYS;     /* measured on the blob */
 }
 
 static int out_drain(struct audio_stream_out *s, audio_drain_type_t type)
 {
     (void)s;
     (void)type;
-    return 0;
+    return 0;           /* measured on the blob */
 }
 
 static int out_flush(struct audio_stream_out *s)
 {
-    return out_standby(&s->common);
+    (void)s;
+    return -ENOSYS;     /* measured on the blob */
 }
 
 static int out_start(const struct audio_stream_out *s)
@@ -522,8 +541,9 @@ static bool hd_audio_wanted(const struct pcm_config *cfg)
     return cfg->rate == 48000;
 }
 
-int ct07_open_output_stream(ct07_hal *h, audio_devices_t devices, audio_output_flags_t flags,
-                            struct audio_config *config, struct audio_stream_out **out)
+int ct07_open_output_stream(ct07_hal *h, audio_io_handle_t handle, audio_devices_t devices,
+                            audio_output_flags_t flags, struct audio_config *config,
+                            struct audio_stream_out **out)
 {
     ct07_stream_out *o;
     unsigned channels = audio_channel_count_from_out_mask(config->channel_mask);
@@ -539,6 +559,7 @@ int ct07_open_output_stream(ct07_hal *h, audio_devices_t devices, audio_output_f
         return -ENOMEM;
     pthread_mutex_init(&o->lock, NULL);
     o->hal = h;
+    o->handle = handle;
     o->device = devices;
     o->cfg.channels = channels;
     o->cfg.rate = config->sample_rate ? config->sample_rate : 44100;
@@ -606,6 +627,8 @@ int ct07_open_output_stream(ct07_hal *h, audio_devices_t devices, audio_output_f
      * used here: matching the blob matters more than the label on the number. */
     o->latency_ms = (uint32_t)((out_get_buffer_size(&o->stream.common) * 1000) / o->cfg.rate);
     h->out_device = devices;
+    o->next = h->outs;
+    h->outs = o;
     pthread_mutex_unlock(&h->lock);
 
     *out = &o->stream;
@@ -752,8 +775,15 @@ static int out_standby(struct audio_stream *s)
 void ct07_close_output_stream(ct07_hal *h, struct audio_stream_out *s)
 {
     ct07_stream_out *o = (ct07_stream_out *)s;
-    (void)h;
     out_standby(&s->common);
+    pthread_mutex_lock(&h->lock);
+    for (ct07_stream_out **pp = &h->outs; *pp; pp = &(*pp)->next) {
+        if (*pp == o) {
+            *pp = o->next;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&h->lock);
     pthread_mutex_destroy(&o->lock);
     free(o);
 }
@@ -767,10 +797,9 @@ static uint32_t in_get_sample_rate(const struct audio_stream *s)
 
 static int in_set_sample_rate(struct audio_stream *s, uint32_t rate)
 {
-    ct07_stream_in *i = (ct07_stream_in *)s;
-    if (i->running)
-        return -EBUSY;
-    i->cfg.rate = rate;
+    /* Measured: the blob answers 0 and keeps its rate. */
+    (void)s;
+    (void)rate;
     return 0;
 }
 
@@ -797,11 +826,9 @@ static audio_format_t in_get_format(const struct audio_stream *s)
 
 static int in_set_format(struct audio_stream *s, audio_format_t format)
 {
-    ct07_stream_in *i = (ct07_stream_in *)s;
-    if (i->running)
-        return -EBUSY;
-    if (format != AUDIO_FORMAT_PCM_16_BIT)
-        return -EINVAL;
+    /* Measured: the blob answers 0 and keeps PCM_16_BIT. */
+    (void)s;
+    (void)format;
     return 0;
 }
 
@@ -850,8 +877,7 @@ static int in_set_parameters(struct audio_stream *s, const char *kv)
 static char *in_get_parameters(const struct audio_stream *s, const char *keys)
 {
     (void)s;
-    (void)keys;
-    return strdup("");
+    return parameters_reply(keys);
 }
 
 static int in_add_audio_effect(const struct audio_stream *s, effect_handle_t e)
@@ -889,8 +915,15 @@ static ssize_t in_read(struct audio_stream_in *s, void *buffer, size_t bytes)
 
     pthread_mutex_lock(&i->lock);
     if (!i->pcm) {
-        pthread_mutex_unlock(&i->lock);
-        return -ENODEV;
+        /* A previous read found the PCM dead; reopen the path rather than
+         * returning -ENODEV for the rest of the recording. */
+        pthread_mutex_lock(&i->hal->lock);
+        if (in_path_on_locked(i)) {
+            pthread_mutex_unlock(&i->hal->lock);
+            pthread_mutex_unlock(&i->lock);
+            return -ENODEV;
+        }
+        pthread_mutex_unlock(&i->hal->lock);
     }
     if (i->pcm_borrowed) {
         /* In a call the speech path owns the uplink: the blob's read answers 0
@@ -909,7 +942,14 @@ static ssize_t in_read(struct audio_stream_in *s, void *buffer, size_t bytes)
     }
     ret = pcm_read(i->pcm, conv, frames * 4 * i->cfg.channels);
     if (ret) {
-        ALOGE("pcm_read failed: %s", pcm_get_error(i->pcm));
+        ALOGE("pcm_read failed: %s (%d)", pcm_get_error(i->pcm), ret);
+        if (ret == -EPIPE)
+            pcm_prepare(i->pcm);
+        else if (ret == -EBADFD || ret == -ENODEV) {
+            pthread_mutex_lock(&i->hal->lock);
+            in_path_off_locked(i);
+            pthread_mutex_unlock(&i->hal->lock);
+        }
         if (conv != stackbuf)
             free(conv);
         pthread_mutex_unlock(&i->lock);
@@ -956,9 +996,9 @@ static int in_stop(const struct audio_stream_in *s)
     return 0;
 }
 
-int ct07_open_input_stream(ct07_hal *h, audio_devices_t devices, struct audio_config *config,
-                           audio_stream_in_t **in, audio_input_flags_t flags,
-                           audio_source_t source)
+int ct07_open_input_stream(ct07_hal *h, audio_io_handle_t handle, audio_devices_t devices,
+                           struct audio_config *config, audio_stream_in_t **in,
+                           audio_input_flags_t flags, audio_source_t source)
 {
     ct07_stream_in *i;
     struct pcm *pcm;
@@ -973,6 +1013,7 @@ int ct07_open_input_stream(ct07_hal *h, audio_devices_t devices, struct audio_co
         return -ENOMEM;
     pthread_mutex_init(&i->lock, NULL);
     i->hal = h;
+    i->handle = handle;
     i->device = devices;
     i->source = source;
     i->cfg.channels = channels;
@@ -1023,6 +1064,8 @@ int ct07_open_input_stream(ct07_hal *h, audio_devices_t devices, struct audio_co
         return -ENODEV;
     }
     h->in_device = devices;
+    i->next = h->ins;
+    h->ins = i;
     pthread_mutex_unlock(&h->lock);
 
     *in = &i->stream;
@@ -1108,8 +1151,107 @@ static int in_path_on_locked(ct07_stream_in *i)
 void ct07_close_input_stream(ct07_hal *h, struct audio_stream_in *s)
 {
     ct07_stream_in *i = (ct07_stream_in *)s;
-    (void)h;
     in_standby(&s->common);
+    pthread_mutex_lock(&h->lock);
+    for (ct07_stream_in **pp = &h->ins; *pp; pp = &(*pp)->next) {
+        if (*pp == i) {
+            *pp = i->next;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&h->lock);
     pthread_mutex_destroy(&i->lock);
     free(i);
+}
+
+audio_devices_t ct07_suspend_outputs_for_call(ct07_hal *h)
+{
+    audio_devices_t dev = AUDIO_DEVICE_NONE;
+    for (ct07_stream_out *o = h->outs; o; o = o->next) {
+        if (!o->pcm || o->pcm_borrowed)
+            continue;
+        dev |= o->device;
+        out_path_off_locked(o);
+    }
+    return dev;
+}
+
+/*
+ * Device-level patch routing (AudioFlinger API 3.0): apply the same path
+ * change the stream's set_parameters("routing=") would do, to the stream
+ * whose I/O handle the patch names.
+ */
+int ct07_patch_route_output(ct07_hal *h, audio_io_handle_t handle, audio_devices_t device)
+{
+    ct07_stream_out *o = NULL;
+    int rc = 0;
+
+    if (!device)
+        return 0;
+    pthread_mutex_lock(&h->lock);
+    for (ct07_stream_out *p = h->outs; p; p = p->next)
+        if (p->handle == handle) {
+            o = p;
+            break;
+        }
+    pthread_mutex_unlock(&h->lock);
+    if (!o)
+        return 0;
+
+    pthread_mutex_lock(&o->lock);
+    pthread_mutex_lock(&h->lock);
+    if (o->device == device) {
+        pthread_mutex_unlock(&h->lock);
+        pthread_mutex_unlock(&o->lock);
+        return 0;
+    }
+    volume_apply_master(h, device, h->master_volume);
+    out_path_off_locked(o);
+    o->device = device;
+    if (out_path_on_locked(o, true)) {
+        rc = -ENODEV;
+    } else {
+        h->out_device = device;
+        ALOGI("createAudioPatch routing=%#x", device);
+    }
+    pthread_mutex_unlock(&h->lock);
+    pthread_mutex_unlock(&o->lock);
+    return rc;
+}
+
+int ct07_patch_route_input(ct07_hal *h, audio_io_handle_t handle, audio_devices_t device,
+                           audio_source_t source)
+{
+    ct07_stream_in *i = NULL;
+    int rc = 0;
+
+    if (!device)
+        return 0;
+    pthread_mutex_lock(&h->lock);
+    for (ct07_stream_in *p = h->ins; p; p = p->next)
+        if (p->handle == handle) {
+            i = p;
+            break;
+        }
+    pthread_mutex_unlock(&h->lock);
+    if (!i)
+        return 0;
+
+    pthread_mutex_lock(&i->lock);
+    pthread_mutex_lock(&h->lock);
+    if (i->device == device && i->source == source) {
+        pthread_mutex_unlock(&h->lock);
+        pthread_mutex_unlock(&i->lock);
+        return 0;
+    }
+    in_path_off_locked(i);
+    i->device = device;
+    i->source = source;
+    if (in_path_on_locked(i))
+        rc = -ENODEV;
+    else
+        h->in_device = device;
+    pthread_mutex_unlock(&h->lock);
+    pthread_mutex_unlock(&i->lock);
+    return rc;
 }

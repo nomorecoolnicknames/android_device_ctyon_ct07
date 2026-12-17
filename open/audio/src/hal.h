@@ -66,6 +66,21 @@ struct ct07_hal {
      * appears when a stream opens in the call). */
     struct pcm *call_out;
     struct pcm *call_in;
+
+    /* Open streams, for the device-level audio patch API (A11 routes with
+     * create_audio_patch, not with stream set_parameters). */
+    struct ct07_stream_out *outs;
+    struct ct07_stream_in *ins;
+
+    struct ct07_patch {
+        audio_patch_handle_t id;
+        int is_out;
+        audio_io_handle_t stream_handle;
+        audio_devices_t device;
+        audio_source_t source;
+    } patches[16];
+    int npatches;
+    audio_patch_handle_t next_patch;
 };
 typedef struct ct07_hal ct07_hal;
 
@@ -120,6 +135,7 @@ void routes_mixer_close(struct mixer *m);
 
 /* Bring the codec to the state the blob's ResetDevice() leaves it in. */
 void routes_reset(ct07_hal *h);
+void routes_vow_init(ct07_hal *h);
 
 /* Turn the analog/digital path for one output device on or off.  Returns the
  * new client count for that device. */
@@ -167,6 +183,7 @@ struct speech_driver;
 struct speech_driver *speech_open(void);
 void speech_close(struct speech_driver *s);
 int speech_set_mode(struct speech_driver *s, audio_mode_t mode);
+void speech_set_mode_state(struct speech_driver *s, audio_mode_t mode);
 int speech_set_volume(struct speech_driver *s, float volume);
 int speech_on(struct speech_driver *s);
 int speech_off(struct speech_driver *s);
@@ -182,6 +199,8 @@ int speech_record_on(struct speech_driver *s);
 struct ct07_stream_out {
     struct audio_stream_out stream;
     ct07_hal *hal;
+    audio_io_handle_t handle;
+    struct ct07_stream_out *next;
     struct pcm *pcm;
     pthread_mutex_t lock;
 
@@ -203,6 +222,8 @@ typedef struct ct07_stream_out ct07_stream_out;
 struct ct07_stream_in {
     struct audio_stream_in stream;
     ct07_hal *hal;
+    audio_io_handle_t handle;
+    struct ct07_stream_in *next;
     struct pcm *pcm;
     pthread_mutex_t lock;
 
@@ -214,5 +235,14 @@ struct ct07_stream_in {
     bool call_signalled; /* the modem heard about this stream already */
 };
 typedef struct ct07_stream_in ct07_stream_in;
+
+
+/* Route an open stream through the device-level patch API. */
+int ct07_patch_route_output(ct07_hal *h, audio_io_handle_t handle, audio_devices_t device);
+/* Standby every ordinary output stream before the call opens the voice link.
+ * Returns the output device(s) the streams were using, or AUDIO_DEVICE_NONE. */
+audio_devices_t ct07_suspend_outputs_for_call(ct07_hal *h);
+int ct07_patch_route_input(ct07_hal *h, audio_io_handle_t handle, audio_devices_t device,
+                           audio_source_t source);
 
 #endif

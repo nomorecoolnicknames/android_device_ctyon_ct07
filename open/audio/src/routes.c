@@ -265,21 +265,30 @@ void routes_reset(ct07_hal *h)
     devcfg_apply(h->cfg, m, "Mic3TypeACCMode", "setting");
     devcfg_apply(h->cfg, m, "Mic4TypeACCMode", "setting");
 
-    /* The blob programs the voice-wakeup block here even though VOW is dead on
-     * this platform (no /dev/vow in ref318): three integer controls with these
-     * exact values, measured at every device open.  Writing them keeps the
-     * codec in the state the blob leaves it in. */
-    {
-        struct mixer_ctl *c = mixer_get_ctl_by_name(m, "Audio VOWCFG2 Data");
-        if (c)
-            mixer_ctl_set_value(c, 0, 8738);
-        c = mixer_get_ctl_by_name(m, "Audio VOWCFG3 Data");
-        if (c)
-            mixer_ctl_set_value(c, 0, 34663);
-        c = mixer_get_ctl_by_name(m, "Audio VOWCFG4 Data");
-        if (c)
-            mixer_ctl_set_value(c, 0, 14);
-    }
+}
+
+/*
+ * The blob programs the voice-wakeup block after it has opened the speech
+ * messenger, even though VOW is dead on this platform (no /dev/vow in this
+ * kernel): three integer controls with these measured values at every device
+ * open.
+ */
+void routes_vow_init(ct07_hal *h)
+{
+    struct mixer *m = h->mixer;
+    struct mixer_ctl *c;
+
+    if (!m)
+        return;
+    c = mixer_get_ctl_by_name(m, "Audio VOWCFG2 Data");
+    if (c)
+        mixer_ctl_set_value(c, 0, 8738);
+    c = mixer_get_ctl_by_name(m, "Audio VOWCFG3 Data");
+    if (c)
+        mixer_ctl_set_value(c, 0, 34663);
+    c = mixer_get_ctl_by_name(m, "Audio VOWCFG4 Data");
+    if (c)
+        mixer_ctl_set_value(c, 0, 14);
 }
 
 void routes_aud_clk_buf(struct mixer *m, bool on)

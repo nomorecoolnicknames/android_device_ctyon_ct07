@@ -295,6 +295,8 @@ static int ccci_wait_ack(struct speech_driver *s, uint16_t msg, uint16_t param)
         if (rc == 0)
             break;                          /* nothing in time */
         rc = (int)read(s->fd, buf, sizeof buf);
+        if (rc < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+            continue;                 /* poll said ready but the read raced: retry */
         if (rc < 16) {
             ALOGE("ccci: read for the ack of %#x returned %d: %s", msg, rc, strerror(errno));
             s->modem_away = true;
@@ -532,6 +534,12 @@ static void speech_send_params(struct speech_driver *s)
     ALOGI("ccci: speech parameters NB=%d HAC=%d WB=%d", nb, hac, wb);
 }
 
+void speech_set_mode_state(struct speech_driver *s, audio_mode_t mode)
+{
+    if (s)
+        s->mode = mode;
+}
+
 int speech_set_mode(struct speech_driver *s, audio_mode_t mode)
 {
     if (!s)
@@ -539,6 +547,9 @@ int speech_set_mode(struct speech_driver *s, audio_mode_t mode)
     s->mode = mode;
     if (mode != AUDIO_MODE_IN_CALL && mode != AUDIO_MODE_IN_COMMUNICATION)
         return 0;
+    /* Every call sends its parameter blocks again; the messenger object and
+     * its port survive from the previous call. */
+    s->blocks_sent = false;
     /* A modem reset during the last call left the port dead; a new call gets a
      * new port rather than a silent one. */
     if (s->fd < 0 || s->modem_away)
@@ -591,11 +602,12 @@ int speech_record_on(struct speech_driver *s)
 }
 
 /*
- * The voice volume reaches the modem only on a Bluetooth route: the blob's
- * ApplyVoiceGain() sends the gain messages solely for the BT branch, and on the
- * earpiece, speaker and wired-headset routes the volume is analog only
- * (measured: an earpiece call and 101 volume steps produced no packet at all).
- * The values are the ones the blob sent for a BT route at the same volume.
+ * The stock blob sends modem gain messages on every in-call route (0x2f00 per
+ * volume step plus 0x2f05/0x2f01/0x2f04 once; measured in voice_earpiece,
+ * voice_speaker and call_over_music).  The replacement deliberately keeps the
+ * analog path only on the non-BT routes: the 0x2f00 offset is not established
+ * (NOTES.md §7), and this branch sends the four messages the blob sent on a
+ * Bluetooth route at the same volume, where their values are measured.
  */
 int speech_set_volume(struct speech_driver *s, float volume)
 {
