@@ -132,6 +132,14 @@ NUM_FRAMEBUFFER_SURFACE_BUFFERS := 3
 TARGET_RUNNING_WITHOUT_SYNC_FRAMEWORK := false
 USE_OPENGL_RENDERER := true
 
+# Optional open GPU stack: Mesa 20.3.4 Panfrost + libpanfrost_kbase over
+# /dev/mali0, off by default so the stock libGLES_mali.so stays selected.
+# Build with: CT07_PANFROST=true mka bacon
+CT07_PANFROST ?= false
+ifeq ($(CT07_PANFROST),true)
+BOARD_GPU_DRIVERS := panfrost
+endif
+
 # RIL: rild from vendor/mediatek, libril from ril/.
 BOARD_PROVIDES_LIBRIL := true
 TARGET_SPECIFIC_HEADER_PATH := vendor/mediatek/include

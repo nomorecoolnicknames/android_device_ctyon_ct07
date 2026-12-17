@@ -1,0 +1,381 @@
+--- a/Android.common.mk
++++ b/Android.common.mk
+@@ -136,6 +136,10 @@
+ ifneq ($(LOCAL_IS_HOST_MODULE),true)
+ LOCAL_CFLAGS += -DHAVE_LIBDRM
+ LOCAL_SHARED_LIBRARIES += libdrm
++# CT07 kbase shim: Panfrost talks to /dev/mali0 through libpanfrost_kbase
++ifneq ($(HAVE_GALLIUM_PANFROST),)
++LOCAL_SHARED_LIBRARIES += libpanfrost_kbase
++endif
+ endif
+ 
+ LOCAL_CFLAGS_32 += -DDEFAULT_DRIVER_DIR=\"/vendor/lib/$(MESA_DRI_MODULE_REL_PATH)\"
+--- a/src/egl/Android.mk
++++ b/src/egl/Android.mk
+@@ -77,6 +77,11 @@
+ LOCAL_SHARED_LIBRARIES += libnativewindow
+ endif
+ 
++ifneq ($(HAVE_GALLIUM_PANFROST),)
++	LOCAL_CFLAGS += -DHAVE_PANFROST_KBASE
++	LOCAL_SHARED_LIBRARIES += libpanfrost_kbase
++endif
++
+ # This controls enabling building of driver libraries
+ ifneq ($(HAVE_I915_DRI),)
+ LOCAL_REQUIRED_MODULES += i915_dri
+--- a/src/panfrost/lib/pan_device.h
++++ b/src/panfrost/lib/pan_device.h
+@@ -31,6 +31,8 @@
+ #define PAN_DEVICE_H
+ 
+ #include <xf86drm.h>
++
++struct panfrost_kbase_version;
+ #include "renderonly/renderonly.h"
+ #include "util/u_dynarray.h"
+ #include "util/bitset.h"
+@@ -118,7 +120,7 @@
+         /* debug flags, see pan_util.h how to interpret */
+         unsigned debug;
+ 
+-        drmVersionPtr kernel_version;
++        struct panfrost_kbase_version *kernel_version;
+ 
+         struct renderonly *ro;
+ 
+--- a/src/panfrost/lib/pan_props.c
++++ b/src/panfrost/lib/pan_props.c
+@@ -36,6 +36,7 @@
+ #include "panfrost-quirks.h"
+ #include "pan_bo.h"
+ #include "pan_texture.h"
++#include "panfrost_kbase.h"
+ 
+ /* Abstraction over the raw drm_panfrost_get_param ioctl for fetching
+  * information about devices */
+@@ -51,7 +52,7 @@
+         ASSERTED int ret;
+ 
+         get_param.param = param;
+-        ret = drmIoctl(fd, DRM_IOCTL_PANFROST_GET_PARAM, &get_param);
++        ret = panfrost_kbase_ioctl(fd, DRM_IOCTL_PANFROST_GET_PARAM, &get_param);
+ 
+         if (ret) {
+                 assert(!required);
+@@ -207,7 +208,7 @@
+         dev->arch = panfrost_major_version(dev->gpu_id);
+         dev->core_count = panfrost_query_core_count(fd);
+         dev->thread_tls_alloc = panfrost_query_thread_tls_alloc(fd, dev->arch);
+-        dev->kernel_version = drmGetVersion(fd);
++        dev->kernel_version = panfrost_kbase_get_version(fd);
+         dev->quirks = panfrost_get_quirks(dev->gpu_id);
+         dev->compressed_formats = panfrost_query_compressed_formats(fd);
+ 
+@@ -239,7 +240,7 @@
+         panfrost_bo_unreference(dev->tiler_heap);
+         panfrost_bo_cache_evict_all(dev);
+         pthread_mutex_destroy(&dev->bo_cache.lock);
+-        drmFreeVersion(dev->kernel_version);
++        panfrost_kbase_free_version(dev->kernel_version);
+         util_sparse_array_finish(&dev->bo_map);
+ 
+ }
+--- a/src/panfrost/lib/pan_bo.c
++++ b/src/panfrost/lib/pan_bo.c
+@@ -31,6 +31,7 @@
+ #include "drm-uapi/panfrost_drm.h"
+ 
+ #include "pan_bo.h"
++#include "panfrost_kbase.h"
+ #include "pan_util.h"
+ #include "wrap.h"
+ 
+@@ -70,7 +71,7 @@
+                         create_bo.flags |= PANFROST_BO_NOEXEC;
+         }
+ 
+-        ret = drmIoctl(dev->fd, DRM_IOCTL_PANFROST_CREATE_BO, &create_bo);
++        ret = panfrost_kbase_ioctl(dev->fd, DRM_IOCTL_PANFROST_CREATE_BO, &create_bo);
+         if (ret) {
+                 fprintf(stderr, "DRM_IOCTL_PANFROST_CREATE_BO failed: %m\n");
+                 return NULL;
+@@ -93,7 +94,7 @@
+         struct drm_gem_close gem_close = { .handle = bo->gem_handle };
+         int ret;
+ 
+-        ret = drmIoctl(bo->dev->fd, DRM_IOCTL_GEM_CLOSE, &gem_close);
++        ret = panfrost_kbase_ioctl(bo->dev->fd, DRM_IOCTL_GEM_CLOSE, &gem_close);
+         if (ret) {
+                 fprintf(stderr, "DRM_IOCTL_GEM_CLOSE failed: %m\n");
+                 assert(0);
+@@ -135,7 +136,7 @@
+         /* The ioctl returns >= 0 value when the BO we are waiting for is ready
+          * -1 otherwise.
+          */
+-        ret = drmIoctl(bo->dev->fd, DRM_IOCTL_PANFROST_WAIT_BO, &req);
++        ret = panfrost_kbase_ioctl(bo->dev->fd, DRM_IOCTL_PANFROST_WAIT_BO, &req);
+         if (ret != -1) {
+                 /* Set gpu_access to 0 so that the next call to bo_wait()
+                  * doesn't have to call the WAIT_BO ioctl.
+@@ -214,7 +215,7 @@
+                 list_del(&entry->bucket_link);
+                 list_del(&entry->lru_link);
+ 
+-                ret = drmIoctl(dev->fd, DRM_IOCTL_PANFROST_MADVISE, &madv);
++                ret = panfrost_kbase_ioctl(dev->fd, DRM_IOCTL_PANFROST_MADVISE, &madv);
+                 if (!ret && !madv.retained) {
+                         panfrost_bo_free(entry);
+                         continue;
+@@ -273,7 +274,7 @@
+         madv.madv = PANFROST_MADV_DONTNEED;
+ 	madv.retained = 0;
+ 
+-        drmIoctl(dev->fd, DRM_IOCTL_PANFROST_MADVISE, &madv);
++        panfrost_kbase_ioctl(dev->fd, DRM_IOCTL_PANFROST_MADVISE, &madv);
+ 
+         /* Add us to the bucket */
+         list_addtail(&bo->bucket_link, bucket);
+@@ -325,7 +326,7 @@
+         if (bo->ptr.cpu)
+                 return;
+ 
+-        ret = drmIoctl(bo->dev->fd, DRM_IOCTL_PANFROST_MMAP_BO, &mmap_bo);
++        ret = panfrost_kbase_ioctl(bo->dev->fd, DRM_IOCTL_PANFROST_MMAP_BO, &mmap_bo);
+         if (ret) {
+                 fprintf(stderr, "DRM_IOCTL_PANFROST_MMAP_BO failed: %m\n");
+                 assert(0);
+@@ -457,7 +458,7 @@
+         ASSERTED int ret;
+         unsigned gem_handle;
+ 
+-        ret = drmPrimeFDToHandle(dev->fd, fd, &gem_handle);
++        ret = panfrost_kbase_prime_fd_to_handle(dev->fd, fd, &gem_handle);
+         assert(!ret);
+ 
+         pthread_mutex_lock(&dev->bo_map_lock);
+@@ -465,7 +466,7 @@
+ 
+         if (!bo->dev) {
+                 get_bo_offset.handle = gem_handle;
+-                ret = drmIoctl(dev->fd, DRM_IOCTL_PANFROST_GET_BO_OFFSET, &get_bo_offset);
++                ret = panfrost_kbase_ioctl(dev->fd, DRM_IOCTL_PANFROST_GET_BO_OFFSET, &get_bo_offset);
+                 assert(!ret);
+ 
+                 bo->dev = dev;
+@@ -507,7 +508,7 @@
+                 .flags = DRM_CLOEXEC,
+         };
+ 
+-        int ret = drmIoctl(bo->dev->fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &args);
++        int ret = panfrost_kbase_ioctl(bo->dev->fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &args);
+         if (ret == -1)
+                 return -1;
+ 
+--- a/src/gallium/drivers/panfrost/pan_job.c
++++ b/src/gallium/drivers/panfrost/pan_job.c
+@@ -40,6 +40,7 @@
+ #include "pan_cmdstream.h"
+ #include "decode.h"
+ #include "panfrost-quirks.h"
++#include "panfrost_kbase.h"
+ 
+ /* panfrost_bo_access is here to help us keep track of batch accesses to BOs
+  * and build a proper dependency graph such that batches can be pipelined for
+@@ -983,7 +984,7 @@
+                 bo_handles[submit.bo_handle_count++] = dev->tiler_heap->gem_handle;
+ 
+         submit.bo_handles = (u64) (uintptr_t) bo_handles;
+-        ret = drmIoctl(dev->fd, DRM_IOCTL_PANFROST_SUBMIT, &submit);
++        ret = panfrost_kbase_ioctl(dev->fd, DRM_IOCTL_PANFROST_SUBMIT, &submit);
+         free(bo_handles);
+ 
+         if (ret) {
+@@ -996,8 +997,8 @@
+         /* Trace the job if we're doing that */
+         if (dev->debug & (PAN_DBG_TRACE | PAN_DBG_SYNC)) {
+                 /* Wait so we can get errors reported back */
+-                drmSyncobjWait(dev->fd, &out_sync, 1,
+-                               INT64_MAX, 0, NULL);
++                panfrost_kbase_syncobj_wait(dev->fd, &out_sync, 1,
++                                            INT64_MAX, 0, NULL);
+ 
+                 /* Trace gets priority over sync */
+                 bool minimal = !(dev->debug & PAN_DBG_TRACE);
+--- a/src/gallium/drivers/panfrost/pan_context.c
++++ b/src/gallium/drivers/panfrost/pan_context.c
+@@ -32,6 +32,7 @@
+ #include "pan_context.h"
+ #include "pan_minmax_cache.h"
+ #include "panfrost-quirks.h"
++#include "panfrost_kbase.h"
+ 
+ #include "util/macros.h"
+ #include "util/format/u_format.h"
+@@ -1302,6 +1303,10 @@
+         u_upload_destroy(pipe->stream_uploader);
+         u_upload_destroy(panfrost->state_uploader);
+ 
++        if (panfrost->syncobj)
++                panfrost_kbase_syncobj_destroy(
++                        pan_device(pipe->screen)->fd, panfrost->syncobj);
++
+         ralloc_free(pipe);
+ }
+ 
+@@ -1629,7 +1634,7 @@
+         /* Create a syncobj in a signaled state. Will be updated to point to the
+          * last queued job out_sync every time we submit a new job.
+          */
+-        ret = drmSyncobjCreate(dev->fd, DRM_SYNCOBJ_CREATE_SIGNALED, &ctx->syncobj);
++        ret = panfrost_kbase_syncobj_create(dev->fd, PANFROST_KBASE_SYNCOBJ_CREATE_SIGNALED, &ctx->syncobj);
+         assert(!ret && ctx->syncobj);
+ 
+         return gallium;
+--- a/src/gallium/drivers/panfrost/pan_screen.c
++++ b/src/gallium/drivers/panfrost/pan_screen.c
+@@ -54,6 +54,7 @@
+ #include "midgard/midgard_compile.h"
+ #include "bifrost/bifrost_compile.h"
+ #include "panfrost-quirks.h"
++#include "panfrost_kbase.h"
+ 
+ static const struct debug_named_value debug_options[] = {
+         {"msgs",      PAN_DBG_MSGS,	"Print debug messages"},
+@@ -637,7 +638,7 @@
+         struct panfrost_fence *old = *p;
+ 
+         if (pipe_reference(&(*p)->reference, &f->reference)) {
+-                drmSyncobjDestroy(dev->fd, old->syncobj);
++                panfrost_kbase_syncobj_destroy(dev->fd, old->syncobj);
+                 free(old);
+         }
+         *p = f;
+@@ -660,10 +661,11 @@
+         if (abs_timeout == OS_TIMEOUT_INFINITE)
+                 abs_timeout = INT64_MAX;
+ 
+-        ret = drmSyncobjWait(dev->fd, &f->syncobj,
+-                             1,
+-                             abs_timeout, DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL,
+-                             NULL);
++        ret = panfrost_kbase_syncobj_wait(dev->fd, &f->syncobj,
++                                          1,
++                                          abs_timeout,
++                                          PANFROST_KBASE_SYNCOBJ_WAIT_FLAGS_WAIT_ALL,
++                                          NULL);
+ 
+         f->signaled = (ret >= 0);
+         return f->signaled;
+@@ -684,19 +686,19 @@
+          * (HandleToFD/FDToHandle just gives you another syncobj ID for the
+          * same syncobj).
+          */
+-        ret = drmSyncobjExportSyncFile(dev->fd, ctx->syncobj, &fd);
++        ret = panfrost_kbase_syncobj_export_sync_file(dev->fd, ctx->syncobj, &fd);
+         if (ret || fd == -1) {
+                 fprintf(stderr, "export failed\n");
+                 goto err_free_fence;
+         }
+ 
+-        ret = drmSyncobjCreate(dev->fd, 0, &f->syncobj);
++        ret = panfrost_kbase_syncobj_create(dev->fd, 0, &f->syncobj);
+         if (ret) {
+                 fprintf(stderr, "create syncobj failed\n");
+                 goto err_close_fd;
+         }
+ 
+-        ret = drmSyncobjImportSyncFile(dev->fd, f->syncobj, fd);
++        ret = panfrost_kbase_syncobj_import_sync_file(dev->fd, f->syncobj, fd);
+         if (ret) {
+                 fprintf(stderr, "create syncobj failed\n");
+                 goto err_destroy_syncobj;
+@@ -709,7 +711,7 @@
+         return f;
+ 
+ err_destroy_syncobj:
+-        drmSyncobjDestroy(dev->fd, f->syncobj);
++        panfrost_kbase_syncobj_destroy(dev->fd, f->syncobj);
+ err_close_fd:
+         close(fd);
+ err_free_fence:
+--- a/src/egl/drivers/dri2/platform_android.c
++++ b/src/egl/drivers/dri2/platform_android.c
+@@ -35,6 +35,7 @@
+ #include <xf86drm.h>
+ #include <stdbool.h>
+ #include <stdio.h>
++#include <string.h>
+ #include <sync/sync.h>
+ #include <sys/types.h>
+ #include <drm-uapi/drm_fourcc.h>
+@@ -43,6 +44,7 @@
+ 
+ #include "loader.h"
+ #include "egl_dri2.h"
++#include "panfrost_kbase.h"
+ 
+ #ifdef HAVE_DRM_GRALLOC
+ #include <gralloc_drm_handle.h>
+@@ -1385,7 +1387,12 @@
+ {
+    struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
+ 
++#ifdef HAVE_PANFROST_KBASE
++   /* CT07 has no DRM node; libpanfrost_kbase opened /dev/mali0. */
++   dri2_dpy->driver_name = strdup("panfrost");
++#else
+    dri2_dpy->driver_name = loader_get_driver_for_fd(dri2_dpy->fd);
++#endif
+    if (dri2_dpy->driver_name == NULL)
+       return false;
+ 
+@@ -1471,6 +1478,24 @@
+    return EGL_TRUE;
+ }
+ 
++#ifdef HAVE_PANFROST_KBASE
++static EGLBoolean
++droid_open_device(_EGLDisplay *disp, bool swrast)
++{
++   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);
++
++   if (swrast)
++      return EGL_FALSE;
++
++   dri2_dpy->fd = panfrost_kbase_open();
++   if (dri2_dpy->fd < 0) {
++      _eglLog(_EGL_WARNING, "fail to open /dev/mali0");
++      return EGL_FALSE;
++   }
++
++   return droid_probe_device(disp, swrast);
++}
++#else
+ #ifdef HAVE_DRM_GRALLOC
+ static EGLBoolean
+ droid_open_device(_EGLDisplay *disp, bool swrast)
+@@ -1577,6 +1602,7 @@
+ }
+ 
+ #endif
++#endif /* HAVE_PANFROST_KBASE */
+ 
+ EGLBoolean
+ dri2_initialize_android(_EGLDisplay *disp)
+--- a/src/egl/main/egldevice.c
++++ b/src/egl/main/egldevice.c
+@@ -167,6 +167,12 @@
+    if (software)
+       goto out;
+ 
++#ifdef HAVE_PANFROST_KBASE
++   /* The kbase shim fd is /dev/mali0, not a DRM device node. */
++   if (fd >= 0)
++      goto out;
++#endif
++
+ #ifdef HAVE_LIBDRM
+    drmDevicePtr device;
+ 

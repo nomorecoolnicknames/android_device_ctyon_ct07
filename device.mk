@@ -241,8 +241,23 @@ PRODUCT_PACKAGES += \
 # Display and memory
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.sf.lcd_density=120 \
-    ro.opengles.version=196608 \
-    ro.hardware.egl=mali
+    ro.opengles.version=196608
+
+# Optional open GPU stack (Mesa 20.3.4 Panfrost over libpanfrost_kbase),
+# default off.  libpanfrost_kbase is built from gpu/panfrost_kbase.  With
+# CT07_PANFROST=true, Mesa's libGLES_mesa + gallium_dri and
+# libpanfrost_kbase are installed in /vendor/lib and ro.hardware.egl selects
+# mesa; otherwise the stock /system/lib/egl/libGLES_mali.so is used.
+ifeq ($(CT07_PANFROST),true)
+PRODUCT_SOONG_NAMESPACES += external/mesa3d
+PRODUCT_PACKAGES += \
+    libGLES_mesa \
+    gallium_dri \
+    libpanfrost_kbase
+PRODUCT_PROPERTY_OVERRIDES += ro.hardware.egl=mesa
+else
+PRODUCT_PROPERTY_OVERRIDES += ro.hardware.egl=mali
+endif
 
 # dex2oat for app installs and background dexopt: two threads instead of
 # one per core, each thread holds its own working set.

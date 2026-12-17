@@ -1,0 +1,50 @@
+From: re-gpu <re-gpu@localhost>
+Subject: [PATCH] panfrost: encode raw color formats on SFBD
+
+T720 is SFBD-only and Mesa 20.3.4 advertises raw (float/integer) render
+target formats in the v6 format table.  panfrost_sfbd_format() hit
+unreachable("raw formats not finished for SFBD") when such a surface was
+used.  Encode RAW internal plus the SFBD channel writeback format the way
+the MFBD path already does and later Mesa does for SFBD.
+---
+--- a/src/gallium/drivers/panfrost/pan_sfbd.c
++++ b/src/gallium/drivers/panfrost/pan_sfbd.c
+@@ -29,6 +29,26 @@
+ 
+ #include "util/format/u_format.h"
+ 
++/* Raw (integer/float) color formats use the RAW internal value and a
++ * channel-size writeback format on SFBD.  The encoding is the same one the
++ * MFBD path uses in pan_mfbd.c and is implemented for SFBD in later Mesa
++ * (src/panfrost/lib/pan_desc.c pan_sfbd_raw_format).  T720 is SFBD-only
++ * (panfrost-quirks.h:90-92), so without this any advertised raw render target
++ * reaches the unreachable() below. */
++static enum mali_sfbd_color_format
++panfrost_sfbd_raw_format(unsigned bits)
++{
++        switch (bits) {
++        case  16: return MALI_SFBD_COLOR_FORMAT_1_16B_CHANNEL;
++        case  32: return MALI_SFBD_COLOR_FORMAT_1_32B_CHANNEL;
++        case  48: return MALI_SFBD_COLOR_FORMAT_3_16B_CHANNELS;
++        case  64: return MALI_SFBD_COLOR_FORMAT_2_32B_CHANNELS;
++        case  96: return MALI_SFBD_COLOR_FORMAT_3_32B_CHANNELS;
++        case 128: return MALI_SFBD_COLOR_FORMAT_4_32B_CHANNELS;
++        default: unreachable("invalid raw bpp");
++        }
++}
++
+ static void
+ panfrost_sfbd_format(struct pipe_surface *surf,
+                      struct MALI_SINGLE_TARGET_FRAMEBUFFER_PARAMETERS *fb)
+@@ -51,7 +71,10 @@
+                 fb->internal_format = fmt.internal;
+                 fb->color_writeback_format = fmt.writeback;
+         } else {
+-                unreachable("raw formats not finished for SFBD");
++                unsigned bits = desc->block.bits;
++                fb->internal_format =
++                        MALI_COLOR_BUFFER_INTERNAL_FORMAT_RAW_VALUE;
++                fb->color_writeback_format = panfrost_sfbd_raw_format(bits);
+         }
+ }
+ 
