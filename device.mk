@@ -3,7 +3,7 @@ LOCAL_PATH := device/bird/ct07
 # Open replacements for stock blobs from hardware/mtk-oss. CT07_MTKOSS lists the
 # components (hardware/mtk-oss/components); empty means an all-stock image.
 # Enable them one at a time when testing: CT07_MTKOSS="lights nvram" mka bacon
-CT07_MTKOSS ?=
+CT07_MTKOSS ?= gps
 MTKOSS_PLATFORM := mt6737t
 MTKOSS_COMPONENTS := $(CT07_MTKOSS)
 MTKOSS_DEVICE := ctyon-ct07
