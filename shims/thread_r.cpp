@@ -8,5 +8,6 @@ extern "C" android::status_t ct07_thread_rux(android::Thread* self, const char* 
     __asm__("_ZN7android6Thread3ruxEPKcij");
 extern "C" android::status_t ct07_thread_rux(android::Thread* self, const char* name,
                                              int32_t prio, size_t stack) {
-  return self->run(name ? name : "mtkcam", prio, stack);
+  // Qualified, so not a virtual call: the vtable of the blob class points to rux.
+  return self->android::Thread::run(name ? name : "mtkcam", prio, stack);
 }
