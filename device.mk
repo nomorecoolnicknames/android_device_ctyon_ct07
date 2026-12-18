@@ -16,8 +16,10 @@ endif
 CT07_OPEN_FILES := $(MTKOSS_REPLACED_FILES)
 # Open software codecs (AOSP Codec2) instead of the MediaTek OMX components.
 # libvcodecdrv and the decoders it links stay: libdpframework (camera) needs them.
-CT07_SW_CODECS ?= true
-ifeq ($(CT07_SW_CODECS),true)
+CT07_SW_CODECS ?= false
+ifneq ($(CT07_SW_CODECS),true)
+PRODUCT_PROPERTY_OVERRIDES += ro.vendor.ct07.mtk_codecs=true
+else
 CT07_OPEN_FILES += \
     bin/MtkCodecService \
     etc/media_codecs.xml \
