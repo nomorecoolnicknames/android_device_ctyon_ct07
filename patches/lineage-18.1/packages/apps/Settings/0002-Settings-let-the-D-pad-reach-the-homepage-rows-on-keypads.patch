@@ -1,0 +1,32 @@
+From f81e4e6e8cbeeacc8c9e7be1f0f51f760c52aab2 Mon Sep 17 00:00:00 2001
+From: ctyon-work <ctyon-work@localhost>
+Date: Fri, 18 Dec 2026 15:13:16 +0300
+Subject: [PATCH] Settings: let the D-pad reach the homepage rows on keypads
+
+The homepage container takes the focus so that the list does not scroll
+on touch. Without a touch panel it kept the focus: the D-pad scrolled the
+page and no row could be selected or opened.
+---
+ .../android/settings/homepage/SettingsHomepageActivity.java | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/com/android/settings/homepage/SettingsHomepageActivity.java b/src/com/android/settings/homepage/SettingsHomepageActivity.java
+index 6156794..3818dc6 100644
+--- a/src/com/android/settings/homepage/SettingsHomepageActivity.java
++++ b/src/com/android/settings/homepage/SettingsHomepageActivity.java
+@@ -103,6 +103,12 @@ public class SettingsHomepageActivity extends FragmentActivity {
+         view.setPadding(0 /* left */, paddingTop, 0 /* right */, 0 /* bottom */);
+ 
+         // Prevent inner RecyclerView gets focus and invokes scrolling.
++        // Not on a keypad: the container would keep the focus, so the D-pad
++        // only scrolls the page and no row can be selected.
++        if (getResources().getConfiguration().touchscreen
++                == android.content.res.Configuration.TOUCHSCREEN_NOTOUCH) {
++            return;
++        }
+         view.setFocusableInTouchMode(true);
+         view.requestFocus();
+     }
+-- 
+2.39.5
+

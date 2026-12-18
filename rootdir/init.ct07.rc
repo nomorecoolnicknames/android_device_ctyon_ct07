@@ -112,6 +112,11 @@ service ril-daemon-mtk /vendor/bin/hw/rild
     disabled
     oneshot
 
+# Charge limit in percent (0 = off). LK cuts the cmdline, so chglim= in it
+# does not reach the kernel; set persist.ct07.chglim instead.
+on property:persist.ct07.chglim=*
+    write /sys/module/kernel/parameters/chglim ${persist.ct07.chglim}
+
 # Panel SPI clock, see ct07_lcm_spi.c
 on property:persist.ct07.spi_pll_mhz=*
     write /sys/module/ct07_lcm_spi/parameters/spi_pll_mhz ${persist.ct07.spi_pll_mhz}

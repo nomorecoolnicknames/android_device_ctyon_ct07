@@ -46,7 +46,8 @@ BOARD_KERNEL_IMAGE_NAME := Image.gz-dtb
 TARGET_KERNEL_ARCH := arm
 TARGET_KERNEL_HEADER_ARCH := arm
 
-# Kernel: arm64 Image.gz with the appended CT07 DTB (branch ct07-go-arm64), built from
+# Kernel: arm64 Image.gz with the appended CT07 DTB (branch ct07-go-ambient:
+# ct07-go-arm64 + ambient capabilities, which Android 11 init needs, + chglim), built from
 # https://github.com/nomorecoolnicknames/android_kernel_ctyon_ct07
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/kernel
 # Sources only for the UAPI headers (vendor/lineage generated_kernel_includes).
