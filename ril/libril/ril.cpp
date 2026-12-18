@@ -58,6 +58,7 @@
 #include <sys/system_properties.h>
 #include <pwd.h>
 #include <stdio.h>
+#include <dlfcn.h>
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
@@ -449,8 +450,12 @@ extern "C" void RIL_myProxyTimedCallback (RIL_TimedCallback callback, void *para
     RLOGD("RIL_requestProxyTimedCallback:***proxyId=%d,pthread_self()=%lu",
 					proxyId, pthread_self());
 #endif
-    if (callback == NULL) {
-	RLOGE("RIL_myProxyTimedCallback: NULL callback, param=%p proxy=%d", param, proxyId);
+    {
+	Dl_info dli;
+	if (callback != NULL && dladdr((void *) callback, &dli) && dli.dli_sname != NULL)
+	    RLOGD("RIL_myProxyTimedCallback: %s param=%p proxy=%d", dli.dli_sname, param, proxyId);
+	else
+	    RLOGD("RIL_myProxyTimedCallback: cb=%p param=%p proxy=%d", callback, param, proxyId);
     }
     RIL_requestProxyTimedCallback(callback, param, relativeTime, proxyId);
 // replaced
