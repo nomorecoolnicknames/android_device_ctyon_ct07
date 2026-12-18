@@ -86,5 +86,10 @@ for lib in libcam.client.so libcam.camadapter.so libcam.camnode.so libcam.sdkcli
     echo "== vendor/ctyon/ct07 proprietary/lib/$lib"
     python3 "$HERE/blobs/thread_rux.py" "$f" "$f" || failed=1
 done
+CPUCTRL="$ROOT/vendor/ctyon/ct07/proprietary/lib/libcam.utils.cpuctrl.so"
+if [ -f "$CPUCTRL" ]; then
+    echo "== vendor/ctyon/ct07 proprietary/lib/libcam.utils.cpuctrl.so"
+    python3 "$HERE/blobs/cpuctrl_noperf.py" "$CPUCTRL" "$CPUCTRL" || failed=1
+fi
 
 exit $failed
