@@ -449,6 +449,9 @@ extern "C" void RIL_myProxyTimedCallback (RIL_TimedCallback callback, void *para
     RLOGD("RIL_requestProxyTimedCallback:***proxyId=%d,pthread_self()=%lu",
 					proxyId, pthread_self());
 #endif
+    if (callback == NULL) {
+	RLOGE("RIL_myProxyTimedCallback: NULL callback, param=%p proxy=%d", param, proxyId);
+    }
     RIL_requestProxyTimedCallback(callback, param, relativeTime, proxyId);
 // replaced
 //	internalRequestTimedCallback(callback, param, relativeTime, proxyId);
@@ -753,9 +756,15 @@ void userTimerCallback (int fd, short flags, void *param) {
     p_info = (UserCallbackInfo *)param;
 
 // Register callback too ??
+    if (p_info->p_callback == NULL) {
+	/* Seen at boot on SIM2 (cid 9): the proxy thread would jump to 0. */
+	RLOGE("userTimerCallback: no callback (param=%p cid=%d), dropped",
+		p_info->userParam, (int) p_info->cid);
+	return;
+    }
     if (p_info->cid >= RIL_URC) {
-	RLOGD("userTimerCallback: call directly, cid=%u, pthread=%lu",
-		p_info->cid, pthread_self());
+	RLOGD("userTimerCallback: call directly, cid=%u, cb=%p, pthread=%lu",
+		p_info->cid, p_info->p_callback, pthread_self());
 #if 1
 	enqueue(NULL, NULL, 0, p_info, RIL_SOCKET_1);
 	return;
