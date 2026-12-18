@@ -155,6 +155,7 @@ TARGET_LD_SHIM_LIBS := \
     /system/lib/egl/libGLES_mali.so|/system/lib/libshim_ct07_region.so \
     /system/lib/libcam.client.so|/system/lib/libshim_ct07_thread.so \
     /system/lib/libcam_utils.so|/system/lib/libshim_ct07_gfx.so \
+    /system/lib/libaudiocomponentengine.so|/system/lib/libshim_ct07_gfx.so \
     /system/lib/hw/hwcomposer.mt6737t.so|/system/lib/libshim_ct07_ui.so \
     /system/lib/libui_ext.so|/system/lib/libshim_ct07_ui.so \
     /system/lib/libgui_ext.so|/system/lib/libshim_ct07_ui.so \

@@ -29,12 +29,12 @@ LOCAL_SHARED_LIBRARIES := libdl liblog libsensor libutils
 LOCAL_MULTILIB := 32
 include $(BUILD_SHARED_LIBRARY)
 
-# gralloc and Mali: CallStack stubs and android_memset16 (gfx.c).
+# gralloc, Mali and the audio blobs: CallStack stubs and android_memset16.
 include $(CLEAR_VARS)
 LOCAL_MODULE := libshim_ct07_gfx
 LOCAL_MODULE_TAGS := optional
-LOCAL_SRC_FILES := gfx.c
-LOCAL_SHARED_LIBRARIES := libc
+LOCAL_SRC_FILES := gfx.c callstack_r.cpp
+LOCAL_SHARED_LIBRARIES := libc libutils
 LOCAL_MULTILIB := 32
 include $(BUILD_SHARED_LIBRARY)
 
