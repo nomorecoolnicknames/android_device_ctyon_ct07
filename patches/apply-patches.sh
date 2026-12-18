@@ -78,10 +78,13 @@ if [ -f "$MALI" ]; then
     echo "== vendor/ctyon/ct07 proprietary/lib/egl/libGLES_mali.so"
     python3 "$HERE/blobs/mali_zfix.py" "$MALI" "$MALI" || failed=1
 fi
-CAMCLIENT="$ROOT/vendor/ctyon/ct07/proprietary/lib/libcam.client.so"
-if [ -f "$CAMCLIENT" ]; then
-    echo "== vendor/ctyon/ct07 proprietary/lib/libcam.client.so"
-    python3 "$HERE/blobs/camclient_rux.py" "$CAMCLIENT" "$CAMCLIENT" || failed=1
-fi
+for lib in libcam.client.so libcam.camadapter.so libcam.camnode.so libcam.sdkclient.so \
+           libcam.utils.sensorlistener.so libcam3_app.so libcam3_hwnode.so \
+           libcam3_hwpipeline.so libcam3_utils.so; do
+    f="$ROOT/vendor/ctyon/ct07/proprietary/lib/$lib"
+    [ -f "$f" ] || continue
+    echo "== vendor/ctyon/ct07 proprietary/lib/$lib"
+    python3 "$HERE/blobs/thread_rux.py" "$f" "$f" || failed=1
+done
 
 exit $failed
