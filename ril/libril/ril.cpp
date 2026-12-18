@@ -771,6 +771,19 @@ void userTimerCallback (int fd, short flags, void *param) {
 	RLOGD("userTimerCallback: call directly, cid=%u, cb=%p, pthread=%lu",
 		p_info->cid, p_info->p_callback, pthread_self());
 #if 1
+	/* librilmtk runs the callback on the proxy thread. At boot the
+	 * callback word of the original record was sometimes zero by then
+	 * (SIM2 onSmsReady, rild jumped to 0), so the proxy gets its own copy.
+	 * The proxy frees what it gets, the original is done with here. */
+	UserCallbackInfo *copy = (UserCallbackInfo *) calloc(1, sizeof(UserCallbackInfo) + 16);
+	if (copy != NULL) {
+	    copy->p_callback = p_info->p_callback;
+	    copy->userParam = p_info->userParam;
+	    copy->cid = p_info->cid;
+	    ril_event_set(&copy->event, -1, false, NULL, copy);
+	    free(p_info);
+	    p_info = copy;
+	}
 	enqueue(NULL, NULL, 0, p_info, RIL_SOCKET_1);
 	return;
 #else
