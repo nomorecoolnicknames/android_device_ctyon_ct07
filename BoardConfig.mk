@@ -155,6 +155,14 @@ TARGET_LD_SHIM_LIBS := \
     /system/lib/egl/libGLES_mali.so|/system/lib/libshim_ct07_gfx.so \
     /system/lib/egl/libGLES_mali.so|/system/lib/libshim_ct07_region.so \
     /system/lib/libcam.client.so|/system/lib/libshim_ct07_thread.so \
+    /system/lib/libcam.camadapter.so|/system/lib/libshim_ct07_thread.so \
+    /system/lib/libcam.camnode.so|/system/lib/libshim_ct07_thread.so \
+    /system/lib/libcam.sdkclient.so|/system/lib/libshim_ct07_thread.so \
+    /system/lib/libcam.utils.sensorlistener.so|/system/lib/libshim_ct07_thread.so \
+    /system/lib/libcam3_app.so|/system/lib/libshim_ct07_thread.so \
+    /system/lib/libcam3_hwnode.so|/system/lib/libshim_ct07_thread.so \
+    /system/lib/libcam3_hwpipeline.so|/system/lib/libshim_ct07_thread.so \
+    /system/lib/libcam3_utils.so|/system/lib/libshim_ct07_thread.so \
     /system/lib/libcam_utils.so|/system/lib/libshim_ct07_gfx.so \
     /system/lib/libaudiocomponentengine.so|/system/lib/libshim_ct07_gfx.so \
     /system/lib/hw/hwcomposer.mt6737t.so|/system/lib/libshim_ct07_ui.so \
