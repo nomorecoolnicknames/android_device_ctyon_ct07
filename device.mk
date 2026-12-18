@@ -212,7 +212,9 @@ PRODUCT_PACKAGES += \
     libshim_ct07_exec \
     libshim_ct07_gfx \
     libshim_ct07_icu \
+    libshim_ct07_region \
     libshim_ct07_sensor \
+    libshim_ct07_thread \
     libshim_ct07_ui
 
 # gps.mt6737t.so needs libcurl.

@@ -792,9 +792,8 @@ service ged_srv /system/bin/ged_srv
     disabled
 
 
-on property:sys.boot_completed=1
-    start gas_srv
-
+# gas_srv (GPU App Spectator) is not started: it crashes in the stock
+# libperfservicenative on Android 11 and has nothing to do here.
 service gas_srv /system/bin/gas_srv
     class core
     user system
