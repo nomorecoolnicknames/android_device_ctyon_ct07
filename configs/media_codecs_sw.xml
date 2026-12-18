@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Only the platform's open codecs. Codec2 software codecs come from the
+     media.swcodec APEX; these lists cover the remaining OMX.google ones. -->
+<MediaCodecs>
+    <Include href="media_codecs_google_audio.xml" />
+    <Include href="media_codecs_google_video_le.xml" />
+</MediaCodecs>
