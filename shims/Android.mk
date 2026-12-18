@@ -67,11 +67,11 @@ LOCAL_CFLAGS := -fvisibility=hidden
 LOCAL_MULTILIB := 32
 include $(BUILD_SHARED_LIBRARY)
 
-# Thread::run with a null name for libcam.client.so (thread_r.cpp).
+# Thread::rux for libcam.client.so: Thread::run with a null name (thread_r.cpp).
 include $(CLEAR_VARS)
 LOCAL_MODULE := libshim_ct07_thread
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := thread_r.cpp
-LOCAL_SHARED_LIBRARIES := libdl
+LOCAL_SHARED_LIBRARIES := libutils
 LOCAL_MULTILIB := 32
 include $(BUILD_SHARED_LIBRARY)
