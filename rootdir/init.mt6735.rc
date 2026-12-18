@@ -1145,10 +1145,7 @@ service backuprestore /system/bin/br_app_data_service
 #	user system
 #	group gps system radio
 #	class main
-service MtkCodecService /system/bin/MtkCodecService
-    class main
-    user system
-    group audio media sdcard_r
+# MtkCodecService: left out, the open image has no MediaTek OMX (CT07_SW_CODECS).
 
 on boot
 #
