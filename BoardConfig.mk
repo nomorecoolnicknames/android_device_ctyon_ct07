@@ -154,6 +154,7 @@ TARGET_LD_SHIM_LIBS := \
     /system/lib/hw/gralloc.mt6737t.so|/system/lib/libshim_ct07_gfx.so \
     /system/lib/egl/libGLES_mali.so|/system/lib/libshim_ct07_gfx.so \
     /system/lib/egl/libGLES_mali.so|/system/lib/libshim_ct07_region.so \
+    /system/lib/libmnl.so|/system/lib/libshim_ct07_mutex.so \
     /system/lib/libcam.client.so|/system/lib/libshim_ct07_thread.so \
     /system/lib/libcam.camadapter.so|/system/lib/libshim_ct07_thread.so \
     /system/lib/libcam.camnode.so|/system/lib/libshim_ct07_thread.so \

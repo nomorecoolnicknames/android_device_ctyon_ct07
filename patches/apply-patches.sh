@@ -92,4 +92,10 @@ if [ -f "$CPUCTRL" ]; then
     python3 "$HERE/blobs/cpuctrl_noperf.py" "$CPUCTRL" "$CPUCTRL" || failed=1
 fi
 
+MNL="$ROOT/vendor/ctyon/ct07/proprietary/lib/libmnl.so"
+if [ -f "$MNL" ]; then
+    echo "== vendor/ctyon/ct07 proprietary/lib/libmnl.so"
+    python3 "$HERE/blobs/mnl_mutex.py" "$MNL" "$MNL" || failed=1
+fi
+
 exit $failed

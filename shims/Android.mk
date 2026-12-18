@@ -75,3 +75,12 @@ LOCAL_SRC_FILES := thread_r.cpp
 LOCAL_SHARED_LIBRARIES := libutils
 LOCAL_MULTILIB := 32
 include $(BUILD_SHARED_LIBRARY)
+
+# pthread_mutex_destrox for libmnl.so: a second destroy returns EBUSY as on
+# Android 6 instead of aborting (mutex.c, patches/blobs/mnl_mutex.py).
+include $(CLEAR_VARS)
+LOCAL_MODULE := libshim_ct07_mutex
+LOCAL_MODULE_TAGS := optional
+LOCAL_SRC_FILES := mutex.c
+LOCAL_MULTILIB := 32
+include $(BUILD_SHARED_LIBRARY)
