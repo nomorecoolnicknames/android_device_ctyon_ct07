@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nomorecoolnicknames <nomorecoolnicknames@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 17:11:32 +0300
+Subject: [PATCH] DisplayPowerController: store the default brightness on first
+ boot
+
+Settings reads screen_brightness_float and shows 0 % until something
+writes it; nothing does before the user moves the slider.
+---
+--- a/services/core/java/com/android/server/display/DisplayPowerController.java
++++ b/services/core/java/com/android/server/display/DisplayPowerController.java
+@@ -551,6 +551,11 @@
+             }
+         }
+         mCurrentScreenBrightnessSetting = getScreenBrightnessSetting();
++        if (Float.isNaN(Settings.System.getFloatForUser(mContext.getContentResolver(),
++                Settings.System.SCREEN_BRIGHTNESS_FLOAT, Float.NaN, UserHandle.USER_CURRENT))) {
++            // Settings reads the float setting and shows 0 % until it exists.
++            putScreenBrightnessSetting(mCurrentScreenBrightnessSetting);
++        }
+         mScreenBrightnessForVr = getScreenBrightnessForVrSetting();
+         mAutoBrightnessAdjustment = getAutoBrightnessAdjustmentSetting();
+         mTemporaryScreenBrightness = PowerManager.BRIGHTNESS_INVALID_FLOAT;
+-- 
+2.30.2
