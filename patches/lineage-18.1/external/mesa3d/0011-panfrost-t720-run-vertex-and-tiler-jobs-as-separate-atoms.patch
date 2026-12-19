@@ -1,0 +1,145 @@
+--- a/src/panfrost/lib/pan_scoreboard.h
++++ b/src/panfrost/lib/pan_scoreboard.h
+@@ -52,8 +52,24 @@
+ 
+         /* The job index of the WRITE_VALUE job (before it has been created) */
+         unsigned write_value_index;
++
++        /* Every job of the chain, to split it at submit time */
++#define PAN_SB_MAX_JOBS 512
++        uint32_t *jobs_cpu[PAN_SB_MAX_JOBS];
++        uint64_t jobs_gpu[PAN_SB_MAX_JOBS];
++        unsigned njobs;
+ };
+ 
++static inline void
++pan_scoreboard_record(struct pan_scoreboard *sb, void *cpu, uint64_t gpu)
++{
++        if (sb->njobs < PAN_SB_MAX_JOBS) {
++                sb->jobs_cpu[sb->njobs] = cpu;
++                sb->jobs_gpu[sb->njobs] = gpu;
++        }
++        sb->njobs++;
++}
++
+ unsigned
+ panfrost_add_job(
+                 struct pan_pool *pool,
+--- a/src/panfrost/lib/pan_scoreboard.c
++++ b/src/panfrost/lib/pan_scoreboard.c
+@@ -137,6 +137,7 @@
+ 
+         /* Assign the index */
+         unsigned index = ++scoreboard->job_index;
++        pan_scoreboard_record(scoreboard, job->cpu, job->gpu);
+ 
+         pan_pack(job->cpu, JOB_HEADER, header) {
+                 header.type = type;
+@@ -223,4 +224,5 @@
+         }
+ 
+         scoreboard->first_job = transfer.gpu;
++        pan_scoreboard_record(scoreboard, transfer.cpu, transfer.gpu);
+ }
+--- a/src/gallium/drivers/panfrost/pan_job.c
++++ b/src/gallium/drivers/panfrost/pan_job.c
+@@ -1012,6 +1012,82 @@
+  * outsync corresponding to the later of the two (since there will be an
+  * implicit dep between them) */
+ 
++/* T720: the tiler does not see what the vertex jobs of the same chain just
++ * wrote (positions read back as whatever the memory held before). Run the
++ * vertex jobs and the tiler jobs as two chains, two kbase atoms: kbase
++ * cleans and invalidates the GPU caches between atoms. */
++static bool
++panfrost_split_vertex_tiler(struct panfrost_batch *batch, mali_ptr *vchain, mali_ptr *tchain)
++{
++        struct pan_scoreboard *sb = &batch->scoreboard;
++        uint32_t *vlast = NULL, *tlast = NULL;
++        uint32_t vindex[65536 / 32] = { 0 };
++        unsigned n = sb->njobs;
++
++        if (n == 0 || n > PAN_SB_MAX_JOBS)
++                return false;
++
++        *vchain = 0;
++        *tchain = 0;
++
++        /* walk the chain as linked, so injected jobs keep their place */
++        mali_ptr ptr = sb->first_job;
++        uint32_t *order[PAN_SB_MAX_JOBS];
++        mali_ptr gorder[PAN_SB_MAX_JOBS];
++        unsigned count = 0;
++        while (ptr && count < n) {
++                unsigned i;
++                for (i = 0; i < n; i++)
++                        if (sb->jobs_gpu[i] == ptr)
++                                break;
++                if (i == n)
++                        return false;
++                order[count] = sb->jobs_cpu[i];
++                gorder[count++] = ptr;
++                ptr = (uint64_t) sb->jobs_cpu[i][6] | ((uint64_t) sb->jobs_cpu[i][7] << 32);
++        }
++        if (ptr)
++                return false;
++
++        for (unsigned i = 0; i < count; i++) {
++                uint32_t *w = order[i];
++                unsigned type = (w[4] >> 1) & 0x7f;
++                bool vertex = type == MALI_JOB_TYPE_VERTEX || type == MALI_JOB_TYPE_COMPUTE;
++                if (vertex) {
++                        unsigned idx = w[4] >> 16;
++                        vindex[idx / 32] |= 1u << (idx % 32);
++                }
++        }
++
++        for (unsigned i = 0; i < count; i++) {
++                uint32_t *w = order[i];
++                unsigned type = (w[4] >> 1) & 0x7f;
++                bool vertex = type == MALI_JOB_TYPE_VERTEX || type == MALI_JOB_TYPE_COMPUTE;
++                uint32_t **last = vertex ? &vlast : &tlast;
++                mali_ptr *head = vertex ? vchain : tchain;
++
++                if (!vertex) {
++                        /* the vertex atom completes before this one starts */
++                        unsigned d1 = w[5] & 0xffff, d2 = w[5] >> 16;
++                        if (d1 && (vindex[d1 / 32] & (1u << (d1 % 32)))) d1 = 0;
++                        if (d2 && (vindex[d2 / 32] & (1u << (d2 % 32)))) d2 = 0;
++                        w[5] = d1 | (d2 << 16);
++                }
++
++                w[6] = 0;
++                w[7] = 0;
++                if (*last) {
++                        (*last)[6] = (uint32_t) gorder[i];
++                        (*last)[7] = (uint32_t) (gorder[i] >> 32);
++                } else {
++                        *head = gorder[i];
++                }
++                *last = w;
++        }
++
++        return *vchain && *tchain;
++}
++
+ static int
+ panfrost_batch_submit_jobs(struct panfrost_batch *batch, uint32_t in_sync, uint32_t out_sync)
+ {
+@@ -1019,7 +1095,15 @@
+         bool has_frag = batch->scoreboard.tiler_dep || batch->clear;
+         int ret = 0;
+ 
+-        if (has_draws) {
++        mali_ptr vchain, tchain;
++        if (has_draws && (pan_device(batch->ctx->base.screen)->quirks & MIDGARD_NO_HIER_TILING) && !getenv("PAN_NOSPLIT") &&
++            panfrost_split_vertex_tiler(batch, &vchain, &tchain)) {
++                ret = panfrost_batch_submit_ioctl(batch, vchain, 0, in_sync, 0);
++                assert(!ret);
++                ret = panfrost_batch_submit_ioctl(batch, tchain, 0, 0,
++                                                  has_frag ? 0 : out_sync);
++                assert(!ret);
++        } else if (has_draws) {
+                 ret = panfrost_batch_submit_ioctl(batch, batch->scoreboard.first_job,
+                                                   0, in_sync, has_frag ? 0 : out_sync);
+                 assert(!ret);

@@ -1,0 +1,44 @@
+--- a/src/gallium/frontends/dri/dri2.c
++++ b/src/gallium/frontends/dri/dri2.c
+@@ -53,6 +53,23 @@
+ 
+ #include "drm-uapi/drm_fourcc.h"
+ 
++#ifdef HAVE_PANFROST_KBASE
++#include "panfrost_kbase.h"
++/* CT07: /dev/mali0 is not a DRM node; the kbase shim imports and exports
++ * dma-bufs itself (UMM), so report PRIME import and export for its fd. */
++static int
++ct07_get_prime_cap(int fd, uint64_t *cap)
++{
++   if (panfrost_kbase_is_kbase_fd(fd)) {
++      *cap = DRM_PRIME_CAP_IMPORT | DRM_PRIME_CAP_EXPORT;
++      return 0;
++   }
++   return drmGetCap(fd, DRM_CAP_PRIME, cap);
++}
++#else
++#define ct07_get_prime_cap(fd, cap) drmGetCap(fd, DRM_CAP_PRIME, cap)
++#endif
++
+ struct dri2_buffer
+ {
+    __DRIbuffer base;
+@@ -2211,7 +2228,7 @@
+    if (pscreen->get_param(pscreen, PIPE_CAP_DMABUF)) {
+       uint64_t cap;
+ 
+-      if (drmGetCap(sPriv->fd, DRM_CAP_PRIME, &cap) == 0 &&
++      if (ct07_get_prime_cap(sPriv->fd, &cap) == 0 &&
+           (cap & DRM_PRIME_CAP_IMPORT)) {
+          dri2ImageExtension.createImageFromFds = dri2_from_fds;
+          dri2ImageExtension.createImageFromDmaBufs = dri2_from_dma_bufs;
+@@ -2292,7 +2309,7 @@
+       dri2ImageExtension.createImageWithModifiers =
+          dri2_create_image_with_modifiers;
+ 
+-   if (drmGetCap(sPriv->fd, DRM_CAP_PRIME, &cap) == 0 &&
++   if (ct07_get_prime_cap(sPriv->fd, &cap) == 0 &&
+           (cap & DRM_PRIME_CAP_IMPORT)) {
+       dri2ImageExtension.createImageFromFds = dri2_from_fds;
+       dri2ImageExtension.createImageFromDmaBufs = dri2_from_dma_bufs;

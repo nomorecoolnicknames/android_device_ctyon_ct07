@@ -15,6 +15,10 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/system_properties.h>
+#include <android/log.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -162,7 +166,9 @@ enum {
     PF_KBASE_FUNC_MEM_COMMIT = 512 + 2,
     PF_KBASE_FUNC_MEM_QUERY = 512 + 3,
     PF_KBASE_FUNC_MEM_FREE = 512 + 4,
+    PF_KBASE_FUNC_STREAM_CREATE = 512 + 24,
     PF_KBASE_FUNC_JOB_SUBMIT = 512 + 28,
+    PF_KBASE_FUNC_GET_CONTEXT_ID = 512 + 31,
     PF_KBASE_FUNC_GPU_PROPS_REG_DUMP = 512 + 14,
     PF_KBASE_FUNC_SET_FLAGS = 512 + 18,
     PF_KBASE_FUNC_GET_VERSION = 512 + 16,
@@ -188,8 +194,10 @@ enum {
 #define PF_BASE_JD_REQ_CS             (1u << 1)
 #define PF_BASE_JD_REQ_T              (1u << 2)
 #define PF_BASE_JD_REQ_EXTERNAL_RESOURCES (1u << 8)
+#define PF_BASE_JD_REQ_SOFT_FENCE_TRIGGER ((1u << 9) | 0x2)
 #define PF_BASE_JD_DEP_TYPE_INVALID   0u
 #define PF_BASE_JD_DEP_TYPE_DATA      1u
+#define PF_BASE_JD_DEP_TYPE_ORDER     2u
 
 struct pf_base_jd_udata { u64 blob[2]; };
 struct pf_base_dependency { u8 atom_id; u8 dependency_type; };
@@ -351,6 +359,7 @@ struct pf_atom {
     u64 token;        /* 0 if no out_sync token */
     int *bos;         /* indices into dev->bo[] */
     int nbos;
+    u64 seq;          /* submission order, 0 for soft (fence) atoms */
 };
 
 struct pf_syncfile {
@@ -362,6 +371,8 @@ struct pf_syncfile {
 struct pf_dev {
     int used;
     int fd;
+    int32_t ctx_id;   /* kbase kctx->id, -1 if unknown */
+    int stream_fd;    /* kbase sync timeline, -1 until the first fence */
     void *tracking;
     u16 uk_minor;     /* negotiated BASE_UK 10.<minor> */
     int have_props;
@@ -369,6 +380,14 @@ struct pf_dev {
     uint32_t next_bo_handle;
     uint32_t next_syncobj;
     u64 next_token;
+    /* Last GPU atom submitted on this context. The panfrost DRM driver orders
+     * jobs through implicit fences on the BOs they share; kbase does not, and
+     * runs atoms on different slots at the same time. Mesa submits a batch's
+     * fragment job without a dependency on its vertex/tiler job, so every GPU
+     * atom here waits for the previous one. */
+    u64 atom_seq;
+    int last_gpu_atom;
+    u64 last_gpu_seq;
     struct pf_bo bo[MAX_BOS];
     struct pf_syncobj sync[MAX_SYNCOBJS];
     struct pf_token tokens[MAX_TOKENS];
@@ -377,14 +396,101 @@ struct pf_dev {
 };
 
 static struct pf_dev g_devs[MAX_DEVS];
+
+/* setprop debug.ct07.pfkbase 1: log submits and completion events */
+static int pf_debug(void)
+{
+    static int v = -1;
+    if (v < 0) {
+        char b[PROP_VALUE_MAX] = "";
+        __system_property_get("debug.ct07.pfkbase", b);
+        v = b[0] == '1';
+    }
+    return v;
+}
+#define PFLOG(...) do { if (pf_debug()) __android_log_print(ANDROID_LOG_INFO, "pfkbase", __VA_ARGS__); } while (0)
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* Is fd an open /dev/mali0 (any descriptor, ours or a dup)? */
+static int is_mali_fd(int fd)
+{
+    static dev_t mali_rdev;
+    static int have_rdev;
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) < 0 || !S_ISCHR(st.st_mode))
+        return 0;
+    if (!have_rdev) {
+        struct stat dev;
+        if (stat("/dev/mali0", &dev) < 0)
+            return 0;
+        mali_rdev = dev.st_rdev;
+        have_rdev = 1;
+    }
+    return st.st_rdev == mali_rdev;
+}
+
+static int uk_ioctl(int fd, u32 fid, void *msg, size_t len);
+
+/* kbase_uk_context_id: the kernel's per-context id (kctx->id), unique per open */
+struct pf_uk_context_id {
+    u32 header[2];
+    int32_t id;
+    u32 pad;
+};
+
+static int ctx_id_of(int fd, int32_t *id)
+{
+    struct pf_uk_context_id c;
+    memset(&c, 0, sizeof(c));
+    if (uk_ioctl(fd, PF_KBASE_FUNC_GET_CONTEXT_ID, &c, sizeof(c)) < 0)
+        return -1;
+    *id = c.id;
+    return 0;
+}
+
+static void *dev_release_locked(struct pf_dev *d);
+
+/*
+ * Caller holds g_lock. Descriptors are matched by the kbase context behind
+ * them, not by number: EGL, Gallium's pipe loader and the Panfrost winsys
+ * each keep their own dup, and EGL closes its descriptor with plain close(),
+ * so a number can come back naming a different context.
+ */
 static struct pf_dev *dev_get(int fd)
 {
-    for (int i = 0; i < MAX_DEVS; i++)
-        if (g_devs[i].used && g_devs[i].fd == fd)
-            return &g_devs[i];
-    return NULL;
+    if (!is_mali_fd(fd))
+        return NULL;
+    int32_t id;
+    if (ctx_id_of(fd, &id) < 0)
+        return NULL;
+    struct pf_dev *hit = NULL;
+    for (int i = 0; i < MAX_DEVS; i++) {
+        struct pf_dev *d = &g_devs[i];
+        if (!d->used)
+            continue;
+        if (d->ctx_id == id) {
+            hit = d;
+        } else if (d->fd == fd) {
+            /* its descriptor was closed behind our back and the number reused */
+            PFLOG("dropping stale dev %d (fd %d, ctx %d; fd now ctx %d)", i, fd, d->ctx_id, id);
+            void *tr = dev_release_locked(d);
+            if (tr)
+                munmap(tr, 4096);
+        }
+    }
+    return hit;
+}
+
+int panfrost_kbase_is_kbase_fd(int fd)
+{
+    return is_mali_fd(fd);
+}
+
+int panfrost_kbase_dup(int fd)
+{
+    int nfd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    PFLOG("dup fd %d -> %d", fd, nfd);
+    return nfd;
 }
 
 static int uk_ioctl(int fd, u32 fid, void *msg, size_t len)
@@ -481,6 +587,7 @@ static int bo_free_kernel(struct pf_dev *d, struct pf_bo *bo)
     memset(&mf, 0, sizeof(mf));
     mf.gpu_addr = bo->gpu_va;
     int ret = uk_ioctl(d->fd, PF_KBASE_FUNC_MEM_FREE, &mf, sizeof(mf));
+    PFLOG("free bo %u va 0x%llx -> %d", bo->handle, (unsigned long long)bo->gpu_va, ret);
     return ret;
 }
 
@@ -549,6 +656,13 @@ static void pump_events(struct pf_dev *d)
 {
     u8 buf[sizeof(struct pf_base_jd_event_v2) * 64];
     for (;;) {
+        /* the descriptor may have lost O_NONBLOCK: only read what is there */
+        struct pollfd pq;
+        pq.fd = d->fd;
+        pq.events = POLLIN;
+        pq.revents = 0;
+        if (poll(&pq, 1, 0) <= 0 || !(pq.revents & POLLIN))
+            break;
         ssize_t n = read(d->fd, buf, sizeof(buf));
         if (n < 0) {
             if (errno == EINTR)
@@ -561,6 +675,7 @@ static void pump_events(struct pf_dev *d)
         for (size_t i = 0; i < cnt; i++) {
             struct pf_base_jd_event_v2 ev;
             memcpy(&ev, buf + i * sizeof(ev), sizeof(ev));
+            PFLOG("event atom %u code 0x%x", ev.atom_number, ev.event_code);
             struct pf_atom *a = atom_find(d, ev.atom_number);
             if (!a)
                 continue;
@@ -629,6 +744,8 @@ static int import_fd_locked(struct pf_dev *d, int prime_fd, uint32_t *out_handle
     bo->imported = 1;
     bo->prime_fd = fcntl(prime_fd, F_DUPFD_CLOEXEC, 0);
     *out_handle = handle;
+    PFLOG("import bo %u va 0x%llx pages %llu", handle, (unsigned long long)bo->gpu_va,
+          (unsigned long long)bo->pages);
     return 0;
 }
 
@@ -701,6 +818,8 @@ int panfrost_kbase_open(void)
     memset(d, 0, sizeof(*d));
     d->used = 1;
     d->fd = fd;
+    d->ctx_id = -1;
+    d->stream_fd = -1;
     d->tracking = tracking;
     d->uk_minor = uk_minor;
     d->next_bo_handle = 0;
@@ -708,6 +827,8 @@ int panfrost_kbase_open(void)
     d->next_token = 0;
     for (int i = 0; i < MAX_BOS; i++)
         d->bo[i].prime_fd = -1;
+    if (ctx_id_of(fd, &d->ctx_id) < 0)
+        d->ctx_id = -1;
     if (fetch_props(d) < 0) {
         int e = errno;
         d->used = 0;
@@ -718,18 +839,13 @@ int panfrost_kbase_open(void)
         return -1;
     }
     pthread_mutex_unlock(&g_lock);
+    PFLOG("open fd %d dev %d", fd, (int)(d - g_devs));
     return fd;
 }
 
-void panfrost_kbase_close(int fd)
+/* Caller holds g_lock: forget the device's state; returns its tracking page to unmap. */
+static void *dev_release_locked(struct pf_dev *d)
 {
-    pthread_mutex_lock(&g_lock);
-    struct pf_dev *d = dev_get(fd);
-    if (!d) {
-        pthread_mutex_unlock(&g_lock);
-        close(fd);
-        return;
-    }
     for (int i = 0; i < MAX_ATOMS; i++) {
         if (d->atoms[i].used) {
             free(d->atoms[i].bos);
@@ -750,8 +866,27 @@ void panfrost_kbase_close(int fd)
     }
     /* tokens owned by syncobjs */
     memset(d->tokens, 0, sizeof(d->tokens));
+    if (d->stream_fd >= 0)
+        close(d->stream_fd);
+    d->stream_fd = -1;
     void *tracking = d->tracking;
+    d->tracking = NULL;
     d->used = 0;
+    return tracking;
+}
+
+void panfrost_kbase_close(int fd)
+{
+    pthread_mutex_lock(&g_lock);
+    struct pf_dev *d = dev_get(fd);
+    PFLOG("close fd %d dev %d%s", fd, d ? (int)(d - g_devs) : -1, d && d->fd != fd ? " (dup)" : "");
+    if (!d || d->fd != fd) {
+        /* not ours, or a dup: the device stays open on its own descriptor */
+        pthread_mutex_unlock(&g_lock);
+        close(fd);
+        return;
+    }
+    void *tracking = dev_release_locked(d);
     pthread_mutex_unlock(&g_lock);
     if (tracking)
         munmap(tracking, 4096);
@@ -973,6 +1108,8 @@ static int create_bo_locked(struct pf_dev *d, struct drm_panfrost_create_bo *a)
     bo->prime_fd = -1;
     a->handle = handle;
     a->offset = ma.gpu_va;
+    PFLOG("create bo %u va 0x%llx size %u", handle, (unsigned long long)ma.gpu_va,
+          (unsigned)a->size);
     return 0;
 }
 
@@ -1140,6 +1277,18 @@ static int submit_locked(struct pf_dev *d, struct drm_panfrost_submit *a)
         if (dep && ndep < 2)
             deps[ndep++] = dep->number;
     }
+    u8 dtype[2] = { PF_BASE_JD_DEP_TYPE_DATA, PF_BASE_JD_DEP_TYPE_DATA };
+    if (d->last_gpu_atom && ndep < 2 &&
+        !(ndep == 1 && deps[0] == d->last_gpu_atom)) {
+        for (int j = 0; j < MAX_ATOMS; j++) {
+            if (d->atoms[j].used && d->atoms[j].number == d->last_gpu_atom &&
+                d->atoms[j].seq == d->last_gpu_seq) {
+                dtype[ndep] = PF_BASE_JD_DEP_TYPE_ORDER;
+                deps[ndep++] = d->last_gpu_atom;
+                break;
+            }
+        }
+    }
 
     struct pf_atom *aslot = NULL;
     for (int j = 0; j < MAX_ATOMS; j++) {
@@ -1202,7 +1351,7 @@ static int submit_locked(struct pf_dev *d, struct drm_panfrost_submit *a)
     for (int j = 0; j < 2; j++) {
         if (j < ndep) {
             atom.pre_dep[j].atom_id = (u8)deps[j];
-            atom.pre_dep[j].dependency_type = PF_BASE_JD_DEP_TYPE_DATA;
+            atom.pre_dep[j].dependency_type = dtype[j];
         } else {
             atom.pre_dep[j].atom_id = 0;
             atom.pre_dep[j].dependency_type = PF_BASE_JD_DEP_TYPE_INVALID;
@@ -1219,6 +1368,9 @@ static int submit_locked(struct pf_dev *d, struct drm_panfrost_submit *a)
     js.stride = sizeof(atom);
 
     int r = uk_ioctl(d->fd, PF_KBASE_FUNC_JOB_SUBMIT, &js, sizeof(js));
+    PFLOG("submit atom %d jc 0x%llx req 0x%x bos %d deps %d/%d -> %d", anum,
+          (unsigned long long)a->jc, (unsigned)atom.core_req, nbo,
+          atom.pre_dep[0].atom_id, atom.pre_dep[1].atom_id, r);
     if (r < 0) {
         int e = errno;
         if (out) {
@@ -1234,6 +1386,9 @@ static int submit_locked(struct pf_dev *d, struct drm_panfrost_submit *a)
         errno = e;
         return -1;
     }
+    aslot->seq = ++d->atom_seq;
+    d->last_gpu_atom = anum;
+    d->last_gpu_seq = aslot->seq;
     if (out) {
         if (oldtok)
             token_unref(d, oldtok);
@@ -1258,7 +1413,8 @@ static int wait_bo_locked(struct pf_dev *d, struct drm_panfrost_wait_bo *a)
     int64_t timeout_ns = a->timeout_ns;
     for (;;) {
         pump_events(d);
-        if (bo->pending == 0)
+        bo = bo_find(d, a->handle); /* another thread may have freed it while we slept */
+        if (!bo || bo->pending == 0)
             return 0;
         if (timeout_ns == 0) {
             errno = ETIMEDOUT;
@@ -1282,7 +1438,10 @@ static int wait_bo_locked(struct pf_dev *d, struct drm_panfrost_wait_bo *a)
         pfd.fd = d->fd;
         pfd.events = POLLIN;
         pfd.revents = 0;
+        /* sleep without g_lock, so the process's other GL threads can run */
+        pthread_mutex_unlock(&g_lock);
         int pr = poll(&pfd, 1, (int)wait_ms);
+        pthread_mutex_lock(&g_lock);
         if (pr < 0 && errno != EINTR)
             return -1;
     }
@@ -1360,7 +1519,10 @@ static int syncobj_wait_locked(struct pf_dev *d, const uint32_t *handles,
         pfd.fd = d->fd;
         pfd.events = POLLIN;
         pfd.revents = 0;
+        /* sleep without g_lock, so the process's other GL threads can run */
+        pthread_mutex_unlock(&g_lock);
         int pr = poll(&pfd, 1, (int)wait_ms);
+        pthread_mutex_lock(&g_lock);
         if (pr < 0 && errno != EINTR)
             return -1;
     }
@@ -1424,6 +1586,102 @@ static struct pf_syncobj *syncobj_find(struct pf_dev *d, uint32_t handle)
     return NULL;
 }
 
+/* Real sync files from kbase (CONFIG_SYNC): a soft FENCE_TRIGGER atom that
+ * waits for the job behind the token; the kernel signals the fence when that
+ * job is done, so consumers (composer, screencap) really wait for the GPU. */
+struct pf_base_fence { int32_t fd; int32_t stream_fd; };
+struct pf_uk_stream_create {
+    union pf_uk_header header;
+    char name[32];
+    int32_t fd;
+    u32 padding;
+};
+
+static int atom_number_free(struct pf_dev *d)
+{
+    for (int i = 1; i < 256; i++) {
+        int busy = 0;
+        for (int j = 0; j < MAX_ATOMS; j++)
+            if (d->atoms[j].used && d->atoms[j].number == i) {
+                busy = 1;
+                break;
+            }
+        if (!busy)
+            return i;
+    }
+    return -1;
+}
+
+static int fence_for_token_locked(struct pf_dev *d, u64 tok)
+{
+    if (d->stream_fd < 0) {
+        struct pf_uk_stream_create sc;
+        memset(&sc, 0, sizeof(sc));
+        strcpy(sc.name, "panfrost");
+        if (uk_ioctl(d->fd, PF_KBASE_FUNC_STREAM_CREATE, &sc, sizeof(sc)) < 0)
+            return -1;
+        if (sc.fd < 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        d->stream_fd = sc.fd;
+    }
+    int dep = 0;
+    if (!token_done(d, tok)) {
+        for (int j = 0; j < MAX_ATOMS; j++)
+            if (d->atoms[j].used && d->atoms[j].token == tok) {
+                dep = d->atoms[j].number;
+                break;
+            }
+    }
+    int anum = atom_number_free(d);
+    if (anum < 0) {
+        pump_events(d);
+        anum = atom_number_free(d);
+    }
+    struct pf_atom *aslot = NULL;
+    for (int j = 0; j < MAX_ATOMS && anum >= 0; j++)
+        if (!d->atoms[j].used) {
+            aslot = &d->atoms[j];
+            break;
+        }
+    if (!aslot) {
+        errno = EAGAIN;
+        return -1;
+    }
+    memset(aslot, 0, sizeof(*aslot));
+    aslot->used = 1;
+    aslot->number = (uint8_t)anum;
+
+    struct pf_base_fence f;
+    f.fd = -1;
+    f.stream_fd = d->stream_fd;
+    struct pf_base_jd_atom_v2 atom;
+    memset(&atom, 0, sizeof(atom));
+    atom.jc = (u64)(uintptr_t)&f;
+    atom.core_req = (u16)PF_BASE_JD_REQ_SOFT_FENCE_TRIGGER;
+    if (dep) {
+        atom.pre_dep[0].atom_id = (u8)dep;
+        atom.pre_dep[0].dependency_type = PF_BASE_JD_DEP_TYPE_ORDER;
+    }
+    atom.atom_number = (u8)anum;
+
+    struct pf_uk_job_submit js;
+    memset(&js, 0, sizeof(js));
+    js.addr.value = &atom;
+    js.nr_atoms = 1;
+    js.stride = sizeof(atom);
+    int r = uk_ioctl(d->fd, PF_KBASE_FUNC_JOB_SUBMIT, &js, sizeof(js));
+    PFLOG("fence atom %d after %d -> %d fd %d", anum, dep, r, f.fd);
+    if (r < 0 || f.fd < 0) {
+        memset(aslot, 0, sizeof(*aslot));
+        if (r == 0)
+            errno = EINVAL;
+        return -1;
+    }
+    return f.fd;
+}
+
 static int syncobj_export_locked(struct pf_dev *d, uint32_t handle, int *outfd)
 {
     struct pf_syncobj *s = syncobj_find(d, handle);
@@ -1431,6 +1689,12 @@ static int syncobj_export_locked(struct pf_dev *d, uint32_t handle, int *outfd)
         errno = ENOENT;
         return -1;
     }
+    int kfd = fence_for_token_locked(d, s->token);
+    if (kfd >= 0) {
+        *outfd = kfd;
+        return 0;
+    }
+    PFLOG("kbase fence failed (%d), exporting a placeholder", errno);
     int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         int p[2];
@@ -1497,6 +1761,7 @@ int panfrost_kbase_ioctl(int fd, unsigned long request, void *arg)
     struct pf_dev *d = dev_get(fd);
     if (!d) {
         pthread_mutex_unlock(&g_lock);
+        PFLOG("ioctl 0x%lx on unknown fd %d", request, fd);
         errno = EBADF;
         return -1;
     }
@@ -1605,7 +1870,12 @@ int panfrost_kbase_ioctl(int fd, unsigned long request, void *arg)
         r = -1;
         break;
     }
+    int e = errno;
     pthread_mutex_unlock(&g_lock);
+    if (r < 0) {
+        PFLOG("ioctl 0x%lx fd %d failed: errno %d", request, fd, e);
+        errno = e;
+    }
     return r;
 }
 
@@ -1709,7 +1979,36 @@ int panfrost_kbase_syncobj_import_sync_file(int fd, uint32_t handle,
         errno = EBADF;
         return -1;
     }
-    int r = syncobj_import_locked(d, handle, sync_file_fd);
+    int ours = 0;
+    for (int i = 0; i < MAX_SYNCFILES; i++)
+        if (d->syncfiles[i].used && d->syncfiles[i].fd == sync_file_fd)
+            ours = 1;
+    if (ours) {
+        int r = syncobj_import_locked(d, handle, sync_file_fd);
+        pthread_mutex_unlock(&g_lock);
+        return r;
+    }
     pthread_mutex_unlock(&g_lock);
-    return r;
+
+    /* a real sync file (ours from kbase, or another driver's): wait for it on
+     * the CPU without the global lock, then the syncobj is signalled */
+    struct pollfd pq;
+    pq.fd = sync_file_fd;
+    pq.events = POLLIN;
+    pq.revents = 0;
+    while (poll(&pq, 1, 3000) < 0 && errno == EINTR)
+        ;
+    pthread_mutex_lock(&g_lock);
+    d = dev_get(fd);
+    struct pf_syncobj *s = d ? syncobj_find(d, handle) : NULL;
+    if (!s) {
+        pthread_mutex_unlock(&g_lock);
+        errno = d ? ENOENT : EBADF;
+        return -1;
+    }
+    if (s->token)
+        token_unref(d, s->token);
+    s->token = 0;
+    pthread_mutex_unlock(&g_lock);
+    return 0;
 }

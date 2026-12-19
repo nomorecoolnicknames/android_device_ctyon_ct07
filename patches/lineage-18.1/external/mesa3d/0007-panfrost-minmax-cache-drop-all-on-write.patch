@@ -1,0 +1,16 @@
+--- a/src/panfrost/shared/pan_minmax_cache.c
++++ b/src/panfrost/shared/pan_minmax_cache.c
+@@ -101,6 +101,13 @@
+         if (!(transfer->usage & PIPE_MAP_WRITE))
+                 return;
+ 
++        /* CT07: the keys are in indices but the transfer box is in bytes,
++         * so the range test below misses writes and stale bounds survive
++         * (draws then skip vertices: missing glyphs). Drop everything. */
++        cache->size = 0;
++        cache->index = 0;
++        return;
++
+         unsigned valid_count = 0;
+ 
+         for (unsigned i = 0; i < cache->size; ++i) {

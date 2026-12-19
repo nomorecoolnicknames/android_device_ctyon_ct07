@@ -1,0 +1,59 @@
+--- a/src/egl/drivers/dri2/platform_android.c
++++ b/src/egl/drivers/dri2/platform_android.c
+@@ -464,6 +464,46 @@
+    return EGL_TRUE;
+ }
+ 
++#ifdef HAVE_PANFROST_KBASE
++/* CT07: the MediaTek composer reads per-buffer metadata from gralloc_extra
++ * (sf_info) to learn that a buffer came from the GPU and has new content.
++ * The stock Mali driver sets it on every buffer it queues
++ * (libGLES_mali.so mtk_set_extra_buffer_type: status mask 0xc03 value 0xc01);
++ * without it the composer keeps showing stale content. Same sequence here,
++ * through libgralloc_extra loaded at run time. */
++struct ct07_sf_info { int32_t w[16]; };
++static int (*ct07_ge_query)(buffer_handle_t, int, void *);
++static int (*ct07_ge_perform)(buffer_handle_t, int, void *);
++static int (*ct07_ge_set_status)(struct ct07_sf_info *, int32_t, int32_t);
++
++static void
++ct07_mark_gpu_buffer(struct ANativeWindowBuffer *buf)
++{
++   static int tried;
++   if (!tried) {
++      tried = 1;
++      void *lib = dlopen("libgralloc_extra.so", RTLD_NOW);
++      if (lib) {
++         ct07_ge_query = dlsym(lib, "gralloc_extra_query");
++         ct07_ge_perform = dlsym(lib, "gralloc_extra_perform");
++         ct07_ge_set_status = dlsym(lib, "gralloc_extra_sf_set_status");
++      }
++      if (!ct07_ge_query || !ct07_ge_perform || !ct07_ge_set_status)
++         _eglLog(_EGL_WARNING, "ct07: libgralloc_extra unavailable");
++   }
++   if (!buf || !ct07_ge_query || !ct07_ge_perform || !ct07_ge_set_status)
++      return;
++   int ion_fd = -1;
++   if (ct07_ge_query(buf->handle, 1 /* GET_ION_FD */, &ion_fd) != 0 || ion_fd < 0)
++      return;
++   struct ct07_sf_info info;
++   memset(&info, 0, sizeof(info));
++   ct07_ge_query(buf->handle, 100 /* GET_SF_INFO */, &info);
++   ct07_ge_set_status(&info, 0xc03, 0xc01);
++   ct07_ge_perform(buf->handle, 100 /* SET_SF_INFO */, &info);
++}
++#endif
++
+ static EGLBoolean
+ droid_window_enqueue_buffer(_EGLDisplay *disp, struct dri2_egl_surface *dri2_surf)
+ {
+@@ -487,6 +527,9 @@
+     */
+    int fence_fd = dri2_surf->out_fence_fd;
+    dri2_surf->out_fence_fd = -1;
++#ifdef HAVE_PANFROST_KBASE
++   ct07_mark_gpu_buffer(dri2_surf->buffer);
++#endif
+    dri2_surf->window->queueBuffer(dri2_surf->window, dri2_surf->buffer,
+                                   fence_fd);
+ 

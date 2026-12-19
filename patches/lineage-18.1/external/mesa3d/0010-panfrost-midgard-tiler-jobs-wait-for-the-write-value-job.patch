@@ -1,0 +1,20 @@
+--- a/src/panfrost/lib/pan_scoreboard.c
++++ b/src/panfrost/lib/pan_scoreboard.c
+@@ -123,12 +123,15 @@
+                  * job must depend on the write value job, whose index we
+                  * reserve now */
+ 
+-                if (is_bifrost && !scoreboard->write_value_index)
++                /* Only Midgard has the write-value job that resets the
++                 * polygon list: the first tiler job must wait for it, or the
++                 * reset can land after that job's primitives and drop them */
++                if (!is_bifrost && !scoreboard->write_value_index)
+                         scoreboard->write_value_index = ++scoreboard->job_index;
+ 
+                 if (scoreboard->tiler_dep && !inject)
+                         global_dep = scoreboard->tiler_dep;
+-                else if (is_bifrost)
++                else if (!is_bifrost)
+                         global_dep = scoreboard->write_value_index;
+         }
+ 

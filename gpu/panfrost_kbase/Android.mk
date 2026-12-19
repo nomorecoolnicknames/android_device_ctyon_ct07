@@ -28,6 +28,7 @@ LOCAL_C_INCLUDES := $(LOCAL_PATH)/include
 # panfrost/gallium; exported so any module that links this one gets it.
 LOCAL_EXPORT_C_INCLUDE_DIRS := $(LOCAL_PATH)/include
 LOCAL_MULTILIB := 32
+LOCAL_SHARED_LIBRARIES := liblog
 LOCAL_CFLAGS := -Wall -Werror -Wno-unused-parameter
 
 include $(BUILD_SHARED_LIBRARY)

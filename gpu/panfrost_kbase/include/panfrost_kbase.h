@@ -40,6 +40,20 @@ int panfrost_kbase_open(void);
 void panfrost_kbase_close(int fd);
 
 /*
+ * Non-zero if fd is an open /dev/mali0 (a descriptor from panfrost_kbase_open()
+ * or a dup of one). Mesa's loader uses it in place of drmGetVersion() to name
+ * the driver, since there is no DRM node.
+ */
+int panfrost_kbase_is_kbase_fd(int fd);
+
+/*
+ * dup() a descriptor of this layer and remember the copy as the same device,
+ * so ioctls on the copy reach the right context (Gallium's pipe loader keeps
+ * its own copy). Close the copy with panfrost_kbase_close().
+ */
+int panfrost_kbase_dup(int fd);
+
+/*
  * Dispatch one Panfrost DRM ioctl (the numbers Mesa gets from
  * <drm-uapi/panfrost_drm.h> and <drm/drm.h>) and translate it to kbase UK
  * calls.  Returns 0 on success, -1 with errno on failure, like ioctl(2).

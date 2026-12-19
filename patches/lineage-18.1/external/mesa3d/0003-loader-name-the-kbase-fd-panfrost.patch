@@ -1,0 +1,35 @@
+--- a/Android.common.mk
++++ b/Android.common.mk
+@@ -139,6 +139,7 @@
+ # CT07 kbase shim: Panfrost talks to /dev/mali0 through libpanfrost_kbase
+ ifneq ($(HAVE_GALLIUM_PANFROST),)
+ LOCAL_SHARED_LIBRARIES += libpanfrost_kbase
++LOCAL_CFLAGS += -DHAVE_PANFROST_KBASE
+ endif
+ endif
+ 
+--- a/src/loader/loader.c
++++ b/src/loader/loader.c
+@@ -61,6 +61,9 @@
+ 
+ #define __IS_LOADER
+ #include "pci_id_driver_map.h"
++#ifdef HAVE_PANFROST_KBASE
++#include "panfrost_kbase.h"
++#endif
+ 
+ /* For systems like Hurd */
+ #ifndef PATH_MAX
+@@ -469,6 +472,12 @@
+ {
+    char *driver;
+ 
++#ifdef HAVE_PANFROST_KBASE
++   /* No DRM node: a /dev/mali0 descriptor is the kbase shim's (CT07). */
++   if (panfrost_kbase_is_kbase_fd(fd))
++      return strdup("panfrost");
++#endif
++
+    /* Allow an environment variable to force choosing a different driver
+     * binary.  If that driver binary can't survive on this FD, that's the
+     * user's problem, but this allows vc4 simulator to run on an i965 host,

@@ -1,0 +1,18 @@
+--- a/src/panfrost/lib/decode.c
++++ b/src/panfrost/lib/decode.c
+@@ -924,12 +924,12 @@
+         if (is_bifrost)
+                 pandecode_compute_fbd(p->fbd & ~1, job_no);
+         else if (p->fbd & MALI_FBD_TAG_IS_MFBD)
+-                fbd_info = pandecode_mfbd_bfr((u64) ((uintptr_t) p->fbd) & ~MALI_FBD_TAG_MASK,
++                fbd_info = pandecode_mfbd_bfr((u64) (p->fbd) & ~MALI_FBD_TAG_MASK,
+                                               job_no, false, job_type == MALI_JOB_TYPE_COMPUTE, is_bifrost, gpu_id);
+         else if (job_type == MALI_JOB_TYPE_COMPUTE)
+-                pandecode_compute_fbd((u64) (uintptr_t) p->fbd, job_no);
++                pandecode_compute_fbd((u64) p->fbd, job_no);
+         else
+-                fbd_info = pandecode_sfbd((u64) (uintptr_t) p->fbd, job_no, false, gpu_id);
++                fbd_info = pandecode_sfbd((u64) p->fbd, job_no, false, gpu_id);
+ 
+         int varying_count = 0, attribute_count = 0, uniform_count = 0, uniform_buffer_count = 0;
+         int texture_count = 0, sampler_count = 0;
