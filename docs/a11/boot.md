@@ -1,6 +1,6 @@
 # boot stream: CT07 device tree for LineageOS 18.1
 
-`T` = /srv/forge/android/nx549j/rom-nx549j-lineage-18.1-tissot. All line
+`T` = the LineageOS 18.1 source tree. All line
 numbers refer to that tree. Nothing here was built or run on hardware.
 
 Branch `a11-boot` in `~/w/a11-port/boot/device`, rebased on `ct07-a11`
