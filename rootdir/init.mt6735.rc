@@ -1106,6 +1106,7 @@ service fuelgauged /system/bin/fuelgauged
     class main
     user system
     group system
+    oneshot
 
 # bird write file by shenzhiwang
 service bwrite /system/xbin/bwrite
