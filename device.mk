@@ -3,7 +3,7 @@ LOCAL_PATH := device/bird/ct07
 # Open replacements for stock blobs from hardware/mtk-oss. CT07_MTKOSS lists the
 # components (hardware/mtk-oss/components); empty means an all-stock image.
 # Enable them one at a time when testing: CT07_MTKOSS="lights nvram" mka bacon
-CT07_MTKOSS ?= gps
+CT07_MTKOSS ?=
 MTKOSS_PLATFORM := mt6737t
 MTKOSS_COMPONENTS := $(CT07_MTKOSS)
 MTKOSS_DEVICE := ctyon-ct07
@@ -67,13 +67,10 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/rootdir/ueventd.mt6735.rc:$(TARGET_COPY_OUT_VENDOR)/ueventd.rc \
     $(LOCAL_PATH)/rootdir/recovery.fstab:recovery/root/fstab.mt6735
 
-# USB: MTP and adb; adbd uses FunctionFS on the legacy android_usb gadget.
-# f_fs of this kernel has no AIO. Android 11 adbd reads aio_compat only in its
-# legacy transport, which ro.adb.nonblocking_ffs=0 selects.
+# USB: MTP and adb; adbd uses FunctionFS on the legacy android_usb gadget
+# (kernel 3.18 f_fs has FunctionFS AIO support).
 PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
-    persist.sys.usb.config=mtp,adb \
-    ro.adb.nonblocking_ffs=0 \
-    sys.usb.ffs.aio_compat=1
+    persist.sys.usb.config=mtp,adb
 
 # Permissions. No android.hardware.touchscreen: without a touchscreen
 # declared, the framework runs in non-touch (D-pad) mode.
@@ -184,6 +181,27 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += btaddr_mtk
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.bt.bdaddr_path=/data/misc/bluetooth/bdaddr
+
+# Bluetooth profiles: Android 13 Bluetooth.apk (com.android.btservices APEX)
+# gates every profile on bluetooth.profile.*.enabled (BluetoothProperties.sysprop).
+# Without these in /system/build.prop, supported profiles are empty.
+PRODUCT_SYSTEM_PROPERTIES += \
+    bluetooth.profile.a2dp.source.enabled=true \
+    bluetooth.profile.asha.central.enabled=true \
+    bluetooth.profile.avrcp.controller.enabled=true \
+    bluetooth.profile.avrcp.target.enabled=true \
+    bluetooth.profile.bas.client.enabled=true \
+    bluetooth.profile.gatt.enabled=true \
+    bluetooth.profile.hfp.ag.enabled=true \
+    bluetooth.profile.hfp.hf.enabled=true \
+    bluetooth.profile.hid.device.enabled=true \
+    bluetooth.profile.hid.host.enabled=true \
+    bluetooth.profile.map.server.enabled=true \
+    bluetooth.profile.opp.enabled=true \
+    bluetooth.profile.pan.nap.enabled=true \
+    bluetooth.profile.pan.panu.enabled=true \
+    bluetooth.profile.pbap.server.enabled=true \
+    bluetooth.profile.sap.server.enabled=true
 
 # Audio
 PRODUCT_COPY_FILES += \
