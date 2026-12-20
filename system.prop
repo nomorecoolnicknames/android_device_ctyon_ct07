@@ -17,17 +17,21 @@ persist.sys.isUsbOtgEnabled=true
 # Here and not in PRODUCT_PROPERTY_OVERRIDES, which splits on spaces.
 rild.libargs=-d /dev/ttyC0
 
-# HWUI partial redraw leaves black squares with the Mali-T720 r7p0 driver.
+# HWUI partial redraw leaves black squares with the Mali-T720 r7p0 driver;
+# SkiaGL RenderEngine also aborts on Mali-T720 r7p0.
 debug.hwui.use_buffer_age=false
 debug.hwui.use_partial_updates=false
+debug.renderengine.backend=gles
 
 # The speaker amplifier follows the output stream; a shorter standby delay
 # shortens the hiss after the last sound.
 ro.audio.flinger_standbytime_ms=1500
 # The stock audio HAL leaves audio_stream_in::get_capture_position unset;
-# the hardware/interfaces patch skips the call when this is set.
+# audio.primary.nougat wraps the legacy mt6737t HAL for audio@6.0-impl.
 ro.audio.legacy_hal_no_capture_position=1
 ro.vendor.audio.legacy_nougat_abi=1
+ro.hardware.audio.primary=nougat
+ro.vendor.audio.nougat_hal=mt6737t
 # Android 13 VINTF: skip kernel runtime info check on legacy 3.18 kernel.
 ro.vendor.vintf.legacy_kernel=true
 # The stock camera HAL fills metadata-mode recording buffers with gralloc
