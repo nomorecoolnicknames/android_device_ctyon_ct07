@@ -1,0 +1,17 @@
+diff --git a/src/java/com/android/internal/telephony/RIL.java b/src/java/com/android/internal/telephony/RIL.java
+index 5d81ad9..ed220c5 100644
+--- a/src/java/com/android/internal/telephony/RIL.java
++++ b/src/java/com/android/internal/telephony/RIL.java
+@@ -692,9 +692,9 @@ public class RIL extends BaseCommands implements CommandsInterface {
+             // again; a successful attach in the meantime bumps the cookie and
+             // the replay is ignored.
+             mRilHandler.sendMessageDelayed(
+-                    mRilHandler.obtainMessage(EVENT_RADIO_PROXY_DEAD,
+-                            mRadioProxyCookie.get()),
+-                    IRADIO_GET_SERVICE_DELAY_MILLIS);
++                    mRilHandler.obtainMessage(EVENT_RADIO_PROXY_DEAD, RADIO_SERVICE, 0,
++                            mServiceCookies.get(RADIO_SERVICE).get()),
++                    4000 /* IRADIO_GET_SERVICE_DELAY_MILLIS */);
+         }
+ 
+         if (mRadioProxy == null) {

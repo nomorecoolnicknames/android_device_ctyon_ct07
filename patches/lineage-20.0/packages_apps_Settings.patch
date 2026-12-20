@@ -1,0 +1,17 @@
+diff --git a/src/com/android/settings/homepage/SettingsHomepageActivity.java b/src/com/android/settings/homepage/SettingsHomepageActivity.java
+index 98c743a..ba4ce61 100644
+--- a/src/com/android/settings/homepage/SettingsHomepageActivity.java
++++ b/src/com/android/settings/homepage/SettingsHomepageActivity.java
+@@ -658,6 +658,12 @@ public class SettingsHomepageActivity extends FragmentActivity implements
+     private void initHomepageContainer() {
+         final View view = findViewById(R.id.homepage_container);
+         // Prevent inner RecyclerView gets focus and invokes scrolling.
++        // Not on a keypad: the container would keep the focus, so the D-pad
++        // only scrolls the page and no row can be selected.
++        if (getResources().getConfiguration().touchscreen
++                == android.content.res.Configuration.TOUCHSCREEN_NOTOUCH) {
++            return;
++        }
+         view.setFocusableInTouchMode(true);
+         view.requestFocus();
+     }

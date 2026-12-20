@@ -188,7 +188,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/init/ct07-audio-c2k.rc:system/etc/init/ct07-audio-c2k.rc
 PRODUCT_PACKAGES += \
-    audio.a2dp.default \
     audio.usb.default \
     audio.r_submix.default
 
@@ -202,8 +201,7 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/seccomp/mediacodec.policy:$(TARGET_COPY_OUT_VENDOR)/etc/seccomp_policy/mediacodec.policy
 
-# Camera: Snap uses the Camera1 API the HAL1 camera module provides.
-PRODUCT_PACKAGES += Snap
+# Camera: KeyCamera is prebuilt in prebuilt/app/key (Snap was removed in LOS 20).
 
 # FM radio
 PRODUCT_PACKAGES += \

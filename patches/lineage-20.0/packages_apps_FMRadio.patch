@@ -1,0 +1,56 @@
+diff --git a/src/com/android/fmradio/FmMainActivity.java b/src/com/android/fmradio/FmMainActivity.java
+index 37a2ae8..9a1c162 100644
+--- a/src/com/android/fmradio/FmMainActivity.java
++++ b/src/com/android/fmradio/FmMainActivity.java
+@@ -866,7 +866,10 @@ public class FmMainActivity extends Activity implements FmFavoriteEditDialog.Edi
+         if (FmUtils.hasBuiltInFmAntennaSupport()) {
+             return true;
+         }
+-        return mAudioManager.isWiredHeadsetOn();
++        // Same rule as FmService.isAntennaAvailable().
++        return mAudioManager.isWiredHeadsetOn()
++                || android.os.SystemProperties.getBoolean(
++                        "ro.mtk_fm_short_antenna_support", false);
+     }
+ 
+     /**
+diff --git a/src/com/android/fmradio/FmService.java b/src/com/android/fmradio/FmService.java
+index bd62fbe..ed530fc 100644
+--- a/src/com/android/fmradio/FmService.java
++++ b/src/com/android/fmradio/FmService.java
+@@ -59,6 +59,7 @@ import android.os.Message;
+ import android.os.PowerManager;
+ import android.os.PowerManager.WakeLock;
+ import android.os.Process;
++import android.os.SystemProperties;
+ import android.text.TextUtils;
+ import android.util.Log;
+ 
+@@ -372,7 +373,13 @@ public class FmService extends Service implements FmRecorder.OnRecorderStateChan
+         if (FmUtils.hasBuiltInFmAntennaSupport()) {
+             return true;
+         }
+-        return mAudioManager.isWiredHeadsetOn();
++        // With ro.mtk_fm_short_antenna_support the internal (short) antenna
++        // can be used and a headset is optional.
++        return mAudioManager.isWiredHeadsetOn() || isShortAntennaSupported();
++    }
++
++    private static boolean isShortAntennaSupported() {
++        return SystemProperties.getBoolean("ro.mtk_fm_short_antenna_support", false);
+     }
+ 
+     private void setForceUse(boolean isSpeaker) {
+@@ -645,6 +652,12 @@ public class FmService extends Service implements FmRecorder.OnRecorderStateChan
+             openDevice();
+         }
+ 
++        // Pick the antenna before powering up: 0 = long (headset cable),
++        // 1 = short (internal).
++        if (isShortAntennaSupported()) {
++            switchAntenna(mAudioManager.isWiredHeadsetOn() ? 0 : 1);
++        }
++
+         if (!FmNative.powerUp(frequency)) {
+             mPowerStatus = POWER_DOWN;
+             return false;

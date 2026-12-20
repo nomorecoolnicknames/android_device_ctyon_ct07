@@ -1,0 +1,279 @@
+diff --git a/bluetooth/1.0/default/h4_protocol.cc b/bluetooth/1.0/default/h4_protocol.cc
+index 2459687..52e4899 100644
+--- a/bluetooth/1.0/default/h4_protocol.cc
++++ b/bluetooth/1.0/default/h4_protocol.cc
+@@ -23,6 +23,7 @@
+ #include <log/log.h>
+ #include <sys/uio.h>
+ #include <unistd.h>
++#include <vector>
+ 
+ namespace android {
+ namespace hardware {
+@@ -30,10 +31,17 @@ namespace bluetooth {
+ namespace hci {
+ 
+ size_t H4Protocol::Send(uint8_t type, const uint8_t* data, size_t length) {
+-  struct iovec iov_array[] = {{&type, sizeof(type)},
+-                              {const_cast<uint8_t*>(data), length}};
++  /* One write() per packet: MediaTek's /dev/stpbt turns every write into
++   * one STP packet, so a writev() of type byte and payload reaches the
++   * controller as two broken packets. */
++  std::vector<uint8_t> packet;
++  packet.reserve(length + 1);
++  packet.push_back(type);
++  packet.insert(packet.end(), data, data + length);
++
++  struct iovec iov_array[] = {{packet.data(), packet.size()}};
+   struct iovec* iov = iov_array;
+-  int iovcnt = sizeof(iov_array) / sizeof(iov_array[0]);
++  int iovcnt = 1;
+   size_t total_bytes = 0;
+   for (int i = 0; i < iovcnt; i++) {
+     total_bytes += iov_array[i].iov_len;
+diff --git a/camera/device/1.0/default/CameraDevice.cpp b/camera/device/1.0/default/CameraDevice.cpp
+index 4286ced..84aed2e 100644
+--- a/camera/device/1.0/default/CameraDevice.cpp
++++ b/camera/device/1.0/default/CameraDevice.cpp
+@@ -18,11 +18,16 @@
+ 
+ #include <fcntl.h>
+ 
++#include <cutils/properties.h>
+ #include <hardware/camera.h>
+ #include <hardware/gralloc1.h>
+ #include <hidlmemory/mapping.h>
+ #include <log/log.h>
++#include <stdio.h>
++#include <string.h>
+ #include <utils/Trace.h>
++#include <string>
++#include <vector>
+ 
+ #include <media/hardware/HardwareAPI.h> // For VideoNativeHandleMetadata
+ #include "CameraDevice_1_0.h"
+@@ -39,6 +44,67 @@ using ::android::hardware::graphics::common::V1_0::PixelFormat;
+ 
+ HandleImporter CameraDevice::sHandleImporter;
+ 
++namespace {
++
++// MediaTek's M-era HAL1 (libcam.client) fills metadata-mode recording
++// buffers with pre-N gralloc-source metadata, which cannot be passed on
++// across processes. With ro.camera.legacy_hal1_yuv_recording=1 metadata mode
++// is refused, CameraSource falls back to YUV data callbacks, and the YV12
++// frames the HAL labels "yuv420p" are rewritten as the I420 that
++// CameraSource declares to the encoder for that format.
++bool legacyHal1YuvRecording() {
++    static const bool enabled =
++            property_get_bool("ro.camera.legacy_hal1_yuv_recording", false);
++    return enabled;
++}
++
++// Value of a key in a flattened CameraParameters string; empty if absent.
++std::string findParameter(const char* params, const char* key) {
++    const size_t keyLen = strlen(key);
++    for (const char* p = params; p != nullptr && *p != '\0';) {
++        const char* end = strchr(p, ';');
++        const char* eq = strchr(p, '=');
++        if (eq != nullptr && (end == nullptr || eq < end) &&
++                static_cast<size_t>(eq - p) == keyLen && strncmp(p, key, keyLen) == 0) {
++            return end != nullptr ? std::string(eq + 1, end - eq - 1) : std::string(eq + 1);
++        }
++        p = end != nullptr ? end + 1 : nullptr;
++    }
++    return std::string();
++}
++
++// Rewrites a YV12 frame (Y, then Cr, then Cb) as packed I420 (Y, Cb, Cr) in
++// place. The strides are either packed or aligned to 16 as the Android YV12
++// format defines them; the buffer size tells which.
++bool yv12ToI420InPlace(uint8_t* frame, size_t size, size_t width, size_t height) {
++    const size_t chromaWidth = width / 2;
++    const size_t chromaHeight = height / 2;
++    size_t yStride = width;
++    size_t cStride = chromaWidth;
++    if (size != width * height + 2 * chromaWidth * chromaHeight) {
++        yStride = (width + 15) & ~static_cast<size_t>(15);
++        cStride = (yStride / 2 + 15) & ~static_cast<size_t>(15);
++        if (size != yStride * height + 2 * cStride * chromaHeight) {
++            return false;
++        }
++    }
++    static thread_local std::vector<uint8_t> chroma;
++    chroma.resize(2 * chromaWidth * chromaHeight);
++    const uint8_t* cr = frame + yStride * height;
++    const uint8_t* cb = cr + cStride * chromaHeight;
++    for (size_t row = 0; row < chromaHeight; row++) {
++        memcpy(&chroma[row * chromaWidth], cb + row * cStride, chromaWidth);
++        memcpy(&chroma[(chromaHeight + row) * chromaWidth], cr + row * cStride, chromaWidth);
++    }
++    for (size_t row = 1; yStride != width && row < height; row++) {
++        memmove(frame + row * width, frame + row * yStride, width);
++    }
++    memcpy(frame + width * height, chroma.data(), chroma.size());
++    return true;
++}
++
++}  // namespace
++
+ Status CameraDevice::getHidlStatus(const int& status) {
+     switch (status) {
+         case 0: return Status::OK;
+@@ -544,6 +610,14 @@ void CameraDevice::sDataCbTimestamp(nsecs_t timestamp, int32_t msg_type,
+                 handle = md->pHandle;
+             }
+         }
++    } else if (object->mYuvRecordingWidth > 0 && msg_type == CAMERA_MSG_VIDEO_FRAME) {
++        uint8_t* frame = (uint8_t*) mem->mHidlHeapMemData + index * mem->mBufSize;
++        if (!yv12ToI420InPlace(frame, mem->mBufSize,
++                object->mYuvRecordingWidth, object->mYuvRecordingHeight)) {
++            ALOGW("%s: %zu-byte frame is not YV12 %dx%d, passed on as is", __FUNCTION__,
++                    mem->mBufSize, object->mYuvRecordingWidth, object->mYuvRecordingHeight);
++            object->mYuvRecordingWidth = 0;
++        }
+     }
+ 
+     if (object->mDeviceCallback != nullptr) {
+@@ -810,6 +884,10 @@ Return<Status> CameraDevice::storeMetaDataInBuffers(bool enable) {
+         ALOGE("%s called while camera is not opened", __FUNCTION__);
+         return Status::OPERATION_NOT_SUPPORTED;
+     }
++    if (enable && legacyHal1YuvRecording()) {
++        ALOGI("%s: metadata mode refused, recording from YUV callbacks", __FUNCTION__);
++        return Status::OPERATION_NOT_SUPPORTED;
++    }
+     if (mDevice->ops->store_meta_data_in_buffers) {
+         status_t s = mDevice->ops->store_meta_data_in_buffers(mDevice, enable);
+         if (s == OK && enable) {
+@@ -828,11 +906,43 @@ Return<Status> CameraDevice::startRecording() {
+         return Status::OPERATION_NOT_SUPPORTED;
+     }
+     if (mDevice->ops->start_recording) {
++        mYuvRecordingWidth = 0;
++        if (legacyHal1YuvRecording() && !mMetadataMode) {
++            updateYuvRecordingSizeLocked();
++        }
+         return getHidlStatus(mDevice->ops->start_recording(mDevice));
+     }
+     return Status::ILLEGAL_ARGUMENT;
+ }
+ 
++void CameraDevice::updateYuvRecordingSizeLocked() {
++    if (!mDevice->ops->get_parameters) {
++        return;
++    }
++    char* params = mDevice->ops->get_parameters(mDevice);
++    if (params == nullptr) {
++        return;
++    }
++    const std::string format = findParameter(params, "video-frame-format");
++    // Recording frames have the video size, or the preview size on HALs
++    // without separate video sizes.
++    const std::string size = findParameter(params,
++            findParameter(params, "video-size-values").empty() ? "preview-size" : "video-size");
++    if (mDevice->ops->put_parameters) {
++        mDevice->ops->put_parameters(mDevice, params);
++    } else {
++        free(params);
++    }
++    int width = 0, height = 0;
++    if (format == "yuv420p" && sscanf(size.c_str(), "%dx%d", &width, &height) == 2 &&
++            width > 0 && height > 0 && width % 2 == 0 && height % 2 == 0) {
++        mYuvRecordingWidth = width;
++        mYuvRecordingHeight = height;
++    }
++    ALOGI("%s: %s frames %s, %s", __FUNCTION__, format.c_str(), size.c_str(),
++            mYuvRecordingWidth > 0 ? "YV12 -> I420" : "passed on as is");
++}
++
+ Return<void> CameraDevice::stopRecording() {
+     ALOGV("%s(%s)", __FUNCTION__, mCameraId.c_str());
+     Mutex::Autolock _l(mLock);
+diff --git a/camera/device/1.0/default/CameraDevice_1_0.h b/camera/device/1.0/default/CameraDevice_1_0.h
+index 7a701a9..7f9ccbb 100644
+--- a/camera/device/1.0/default/CameraDevice_1_0.h
++++ b/camera/device/1.0/default/CameraDevice_1_0.h
+@@ -190,6 +190,12 @@ private:
+ 
+     bool mMetadataMode = false;
+ 
++    // ro.camera.legacy_hal1_yuv_recording: size of the YV12 recording frames
++    // rewritten as I420, 0 when frames are passed on as they are.
++    int mYuvRecordingWidth = 0;
++    int mYuvRecordingHeight = 0;
++    void updateYuvRecordingSizeLocked();
++
+     mutable Mutex mBatchLock;
+     // Start of protection scope for mBatchLock
+     uint32_t mBatchSize = 0; // 0 for non-batch mode, set to other value to start batching
+diff --git a/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc b/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc
+index f7ac9f8..1d6d608 100644
+--- a/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc
++++ b/camera/provider/2.4/default/android.hardware.camera.provider@2.4-service.rc
+@@ -2,7 +2,7 @@ service vendor.camera-provider-2-4 /vendor/bin/hw/android.hardware.camera.provid
+     interface android.hardware.camera.provider@2.4::ICameraProvider legacy/0
+     class hal
+     user cameraserver
+-    group audio camera input drmrpc
++    group audio camera input drmrpc sdcard_rw media_rw
+     ioprio rt 4
+     capabilities SYS_NICE
+     task_profiles CameraServiceCapacity MaxPerformance
+diff --git a/camera/provider/2.4/default/service.cpp b/camera/provider/2.4/default/service.cpp
+index 52201f5..35eebdb 100644
+--- a/camera/provider/2.4/default/service.cpp
++++ b/camera/provider/2.4/default/service.cpp
+@@ -23,6 +23,7 @@
+ #include <android/hardware/camera/provider/2.4/ICameraProvider.h>
+ #include <binder/ProcessState.h>
+ #include <cutils/properties.h>
++#include <dlfcn.h>
+ #include <hidl/LegacySupport.h>
+ #include <malloc.h>
+ #include <signal.h>
+@@ -47,8 +48,18 @@ int main()
+     // "received signal 13"). With SIGPIPE ignored the write just fails with EPIPE.
+     signal(SIGPIPE, SIG_IGN);
+     // The camera HAL may communicate to other vendor components via
+-    // /dev/vndbinder
+-    android::ProcessState::initWithDriver("/dev/vndbinder");
++    // /dev/binder on non-Treble legacy devices.
++    android::ProcessState::initWithDriver("/dev/binder");
++
++    // The MediaTek metadata providers look up per-sensor tables by name,
++    // which needs the sensor libraries in the global symbol scope.
++    for (const char* lib : {"libcam.halsensor.so", "libmtkcam_metastore.so"}) {
++        if (dlopen(lib, RTLD_NOW | RTLD_GLOBAL) == nullptr) {
++            ALOGW("%s not loaded globally: %s", lib, dlerror());
++        } else {
++            ALOGI("%s loaded into the global scope", lib);
++        }
++    }
+ 
+     // b/166675194
+     if (property_get_bool("ro.vendor.camera.provider24.disable_mem_init", false)) {
+diff --git a/wifi/1.6/default/android.hardware.wifi@1.0-service-lazy.rc b/wifi/1.6/default/android.hardware.wifi@1.0-service-lazy.rc
+index ee8c818..b973b18 100644
+--- a/wifi/1.6/default/android.hardware.wifi@1.0-service-lazy.rc
++++ b/wifi/1.6/default/android.hardware.wifi@1.0-service-lazy.rc
+@@ -11,4 +11,6 @@ service vendor.wifi_hal_legacy /vendor/bin/hw/android.hardware.wifi@1.0-service-
+     class hal
+     capabilities NET_ADMIN NET_RAW SYS_MODULE
+     user wifi
+-    group wifi gps
++    # Kernels with CONFIG_ANDROID_PARANOID_NETWORK need inet for AF_INET
++    # sockets (and net_admin/net_raw likewise).
++    group wifi gps inet net_admin net_raw
+diff --git a/wifi/1.6/default/android.hardware.wifi@1.0-service.rc b/wifi/1.6/default/android.hardware.wifi@1.0-service.rc
+index 18f40d0..ddd2cba 100644
+--- a/wifi/1.6/default/android.hardware.wifi@1.0-service.rc
++++ b/wifi/1.6/default/android.hardware.wifi@1.0-service.rc
+@@ -9,4 +9,6 @@ service vendor.wifi_hal_legacy /vendor/bin/hw/android.hardware.wifi@1.0-service
+     class hal
+     capabilities NET_ADMIN NET_RAW SYS_MODULE
+     user wifi
+-    group wifi gps
++    # Kernels with CONFIG_ANDROID_PARANOID_NETWORK need inet for AF_INET
++    # sockets (and net_admin/net_raw likewise).
++    group wifi gps inet net_admin net_raw

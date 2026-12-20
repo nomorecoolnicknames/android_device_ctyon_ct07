@@ -1,13 +1,18 @@
-# LineageOS 18.1 (Android 11 Go, 512 MB profile) for the Ctyon CT07.
+# LineageOS 20.0 (Android 13 Go, 512 MB profile) for the Ctyon CT07.
+
+# Override handheld_core_hardware.xml on vendor BEFORE full_base_telephony.mk
+# so android.hardware.touchscreen is NOT declared (CT07 is a keypad-only phone).
+PRODUCT_COPY_FILES += \
+    device/bird/ct07/permissions/ct07_core_hardware.xml:system/vendor/etc/permissions/handheld_core_hardware.xml
 
 $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base_telephony.mk)
 
 # lmkd at medium pressure kills from oom_adj 800 (the lmkd default) instead
 # of 700 (go_defaults_512.prop): the previous app (700) is spared, cached
-# (900+) and B services (800) go first anyway. PRODUCT_PROPERTY_OVERRIDES
-# lines follow the TARGET_SYSTEM_PROP files in build.prop, and init keeps
-# the last value of a property.
-PRODUCT_PROPERTY_OVERRIDES += \
+# (900+) and B services (800) go first anyway. Put in prop.default (loaded
+# before system/build.prop, and ro.* is write-once) to avoid Android 13's
+# duplicate sysprop error in system/build.prop.
+PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
     ro.lmk.medium=800
 
 $(call inherit-product, $(SRC_TARGET_DIR)/product/go_defaults_512.mk)

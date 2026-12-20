@@ -1,0 +1,273 @@
+diff --git a/packages/SystemUI/src/com/android/keyguard/KeyguardPasswordView.java b/packages/SystemUI/src/com/android/keyguard/KeyguardPasswordView.java
+index 33bea027..84a2a5c2 100644
+--- a/packages/SystemUI/src/com/android/keyguard/KeyguardPasswordView.java
++++ b/packages/SystemUI/src/com/android/keyguard/KeyguardPasswordView.java
+@@ -18,6 +18,7 @@ package com.android.keyguard;
+ 
+ import static android.view.WindowInsets.Type.ime;
+ 
++import android.os.LocaleList;
+ import static com.android.keyguard.KeyguardSecurityView.PROMPT_REASON_DEVICE_ADMIN;
+ import static com.android.keyguard.KeyguardSecurityView.PROMPT_REASON_NONE;
+ import static com.android.keyguard.KeyguardSecurityView.PROMPT_REASON_NON_STRONG_BIOMETRIC_TIMEOUT;
+@@ -42,6 +43,7 @@ import android.view.animation.AnimationUtils;
+ import android.view.animation.Interpolator;
+ import android.widget.TextView;
+ 
++import java.util.Locale;
+ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ 
+@@ -193,7 +195,6 @@ public class KeyguardPasswordView extends KeyguardAbsKeyInputView {
+                             if (mDisappearAnimationListener != null) {
+                                 mDisappearAnimationListener.setTranslationY(-dist);
+                             }
+-
+                             controller.setInsetsAndAlpha(insets,
+                                     (float) animation.getAnimatedValue(),
+                                     anim.getAnimatedFraction());
+diff --git a/packages/SystemUI/src/com/android/keyguard/KeyguardPasswordViewController.java b/packages/SystemUI/src/com/android/keyguard/KeyguardPasswordViewController.java
+index d221e22a..b04bf42b 100644
+--- a/packages/SystemUI/src/com/android/keyguard/KeyguardPasswordViewController.java
++++ b/packages/SystemUI/src/com/android/keyguard/KeyguardPasswordViewController.java
+@@ -17,6 +17,7 @@
+ package com.android.keyguard;
+ 
+ import android.content.res.Resources;
++import android.os.LocaleList;
+ import android.os.UserHandle;
+ import android.text.Editable;
+ import android.text.InputType;
+@@ -34,6 +35,8 @@ import android.widget.EditText;
+ import android.widget.ImageView;
+ import android.widget.TextView.OnEditorActionListener;
+ 
++import java.util.Locale;
++
+ import com.android.internal.util.LatencyTracker;
+ import com.android.internal.widget.LockPatternUtils;
+ import com.android.keyguard.KeyguardSecurityModel.SecurityMode;
+@@ -128,6 +131,19 @@ public class KeyguardPasswordViewController
+         // Set selected property on so the view can send accessibility events.
+         mPasswordEntry.setSelected(true);
+         mPasswordEntry.setOnEditorActionListener(mOnEditorActionListener);
++        // OK on a hardware keypad is DPAD_CENTER, which TextView never turns into an editor
++        // action. An IME that handles OK sends the action itself; if none did, verify here.
++        mPasswordEntry.setOnKeyListener((v, keyCode, event) -> {
++            if (keyCode != KeyEvent.KEYCODE_DPAD_CENTER) {
++                return false;
++            }
++            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
++                verifyPasswordAndUnlock();
++            }
++            return true;
++        });
++        // Passwords can only be set in ASCII, so ask the IME for English letters.
++        mPasswordEntry.setImeHintLocales(new LocaleList(Locale.ENGLISH));
+         mPasswordEntry.addTextChangedListener(mTextWatcher);
+         // Poke the wakelock any time the text is selected or modified
+         mPasswordEntry.setOnClickListener(v -> mKeyguardSecurityCallback.userActivity());
+diff --git a/packages/SystemUI/src/com/android/keyguard/KeyguardPinBasedInputView.java b/packages/SystemUI/src/com/android/keyguard/KeyguardPinBasedInputView.java
+index 3c9d9649..a682dbf3 100644
+--- a/packages/SystemUI/src/com/android/keyguard/KeyguardPinBasedInputView.java
++++ b/packages/SystemUI/src/com/android/keyguard/KeyguardPinBasedInputView.java
+@@ -29,6 +29,7 @@ import android.animation.Animator;
+ import android.animation.AnimatorSet;
+ import android.animation.ValueAnimator;
+ import android.content.Context;
++import android.content.res.Configuration;
+ import android.graphics.Rect;
+ import android.util.AttributeSet;
+ import android.view.KeyEvent;
+@@ -55,6 +56,8 @@ public abstract class KeyguardPinBasedInputView extends KeyguardAbsKeyInputView
+         this(context, null);
+     }
+ 
++    private boolean mBackDeleting;
++
+     public KeyguardPinBasedInputView(Context context, AttributeSet attrs) {
+         super(context, attrs);
+     }
+@@ -87,6 +90,25 @@ public abstract class KeyguardPinBasedInputView extends KeyguardAbsKeyInputView
+         }
+     }
+ 
++    @Override
++    public boolean dispatchKeyEvent(KeyEvent event) {
++        // Digits and delete belong to the PIN even when the D-pad has moved the focus elsewhere
++        // (e.g. to the emergency call button): give the focus back to the PIN before the key.
++        if (!mPasswordEntry.isFocused() && isPinEditKey(event)) {
++            mPasswordEntry.requestFocus();
++        }
++        return super.dispatchKeyEvent(event);
++    }
++
++    private boolean isPinEditKey(KeyEvent event) {
++        final int keyCode = event.getKeyCode();
++        return (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9)
++                || (keyCode >= KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= KeyEvent.KEYCODE_NUMPAD_9)
++                || keyCode == KeyEvent.KEYCODE_DEL
++                || (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_DOWN
++                        && mPasswordEntry.getText().length() > 0);
++    }
++
+     @Override
+     public boolean onKeyDown(int keyCode, KeyEvent event) {
+         if (KeyEvent.isConfirmKey(keyCode)) {
+@@ -95,6 +117,16 @@ public abstract class KeyguardPinBasedInputView extends KeyguardAbsKeyInputView
+         } else if (keyCode == KeyEvent.KEYCODE_DEL) {
+             mDeleteButton.performClick();
+             return true;
++        } else if (keyCode == KeyEvent.KEYCODE_BACK) {
++            // A keypad without a delete key: BACK deletes the last digit, and closes the
++            // bouncer only when there is nothing left to delete. Held, it keeps deleting.
++            if (event.getRepeatCount() == 0) {
++                mBackDeleting = mPasswordEntry.getText().length() > 0;
++            }
++            if (mBackDeleting) {
++                mDeleteButton.performClick();
++                return true;
++            }
+         }
+         if (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9) {
+             int number = keyCode - KeyEvent.KEYCODE_0;
+@@ -109,6 +141,16 @@ public abstract class KeyguardPinBasedInputView extends KeyguardAbsKeyInputView
+         return super.onKeyDown(keyCode, event);
+     }
+ 
++    @Override
++    public boolean onKeyUp(int keyCode, KeyEvent event) {
++        if (keyCode == KeyEvent.KEYCODE_BACK && mBackDeleting) {
++            // The UP of a BACK that deleted must not close the bouncer as well.
++            mBackDeleting = false;
++            return true;
++        }
++        return super.onKeyUp(keyCode, event);
++    }
++
+     @Override
+     protected int getPromptReasonStringRes(int reason) {
+         switch (reason) {
+@@ -176,6 +218,23 @@ public abstract class KeyguardPinBasedInputView extends KeyguardAbsKeyInputView
+         mButtons[8] = findViewById(R.id.key8);
+         mButtons[9] = findViewById(R.id.key9);
+ 
++        // Without a touchscreen the keypad has keys of its own for the digits, OK and delete.
++        // Keep the pad buttons out of the D-pad focus: an arrow press would move the focus off
++        // the PIN, and OK would then click a pad button instead of confirming.
++        if (getResources().getConfiguration().touchscreen == Configuration.TOUCHSCREEN_NOTOUCH) {
++            if (mOkButton != null) {
++                mOkButton.setFocusable(false);
++            }
++            if (mDeleteButton != null) {
++                mDeleteButton.setFocusable(false);
++            }
++            for (View key : mButtons) {
++                if (key != null) {
++                    key.setFocusable(false);
++                }
++            }
++        }
++
+         mPasswordEntry.requestFocus();
+         super.onFinishInflate();
+         reloadColors();
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/QSPanel.java b/packages/SystemUI/src/com/android/systemui/qs/QSPanel.java
+index b0a2cd97..575b2994 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/QSPanel.java
++++ b/packages/SystemUI/src/com/android/systemui/qs/QSPanel.java
+@@ -130,6 +130,13 @@ public class QSPanel extends LinearLayout implements Tunable {
+         mContext = context;
+ 
+         setOrientation(VERTICAL);
++        if (context.getResources().getConfiguration().touchscreen
++                == Configuration.TOUCHSCREEN_NOTOUCH) {
++            // The layouts make the panel focusable (for accessibility). Without a touch panel
++            // that made the whole panel the next D-pad stop under the header, and the focus
++            // never got into the brightness slider or the tiles.
++            setFocusable(false);
++        }
+ 
+         mMovableContentStartIndex = getChildCount();
+ 
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/TileLayout.java b/packages/SystemUI/src/com/android/systemui/qs/TileLayout.java
+index 7ee40475..132a97ba 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/TileLayout.java
++++ b/packages/SystemUI/src/com/android/systemui/qs/TileLayout.java
+@@ -56,6 +56,9 @@ public class TileLayout extends ViewGroup implements QSTileLayout {
+     public TileLayout(Context context, @Nullable AttributeSet attrs) {
+         super(context, attrs);
+         setFocusableInTouchMode(true);
++        // Focusable itself, the page took the D-pad focus as a whole and no tile could be
++        // reached (keypad phones without a touch panel): the tiles come first.
++        setDescendantFocusability(FOCUS_AFTER_DESCENDANTS);
+         mLessRows = ((Settings.System.getInt(context.getContentResolver(), "qs_less_rows", 0) != 0)
+                 || useQsMediaPlayer(context));
+         updateResources();
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java b/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java
+index c59512d1..e6ae3a87 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java
+@@ -4051,7 +4051,7 @@ public class NotificationStackScrollLayout extends ViewGroup implements Dumpable
+      */
+     private boolean moveFocusBetweenRows() {
+         return getResources().getConfiguration().touchscreen == Configuration.TOUCHSCREEN_NOTOUCH
+-                && isExpanded() && !onKeyguard() && !mQsExpanded;
++                && isExpanded() && !onKeyguard() && !mQsFullScreen;
+     }
+ 
+     /** Rows the D-pad visits: notifications, section headers and the footer. */
+@@ -4146,12 +4146,14 @@ public class NotificationStackScrollLayout extends ViewGroup implements Dumpable
+      * so look in the quick tile row when there is one.
+      */
+     private View lowestQsFocusable() {
+-        if (mQsContainer == null) {
++        final View root = getRootView();
++        final View qsContainer = root != null ? root.findViewById(R.id.qs_frame) : null;
++        if (!(qsContainer instanceof ViewGroup)) {
+             return null;
+         }
+-        final View quickTiles = mQsContainer.findViewById(R.id.quick_qs_panel);
++        final View quickTiles = qsContainer.findViewById(R.id.quick_qs_panel);
+         final ViewGroup source = quickTiles instanceof ViewGroup && quickTiles.isShown()
+-                ? (ViewGroup) quickTiles : mQsContainer;
++                ? (ViewGroup) quickTiles : (ViewGroup) qsContainer;
+         final ArrayList<View> focusables = new ArrayList<>();
+         source.addFocusables(focusables, FOCUS_UP);
+         final int[] location = new int[2];
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java
+index 07bc3010..30a4deaa 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java
+@@ -476,8 +476,11 @@ public class ScrimController implements ViewTreeObserver.OnPreDrawListener, Dump
+ 
+         // Scrim might acquire focus when user is navigating with a D-pad or a keyboard.
+         // We need to disable focus otherwise AOD would end up with a gray overlay.
+-        mScrimInFront.setFocusable(!state.isLowPowerState());
+-        mScrimBehind.setFocusable(!state.isLowPowerState());
++        // Outside AOD a focusable scrim is no better: it covers the whole window, so in the
++        // expanded shade it took the initial focus and no D-pad key could move it on to the
++        // quick settings or the notifications (keypad phones without a touch panel).
++        mScrimInFront.setFocusable(false);
++        mScrimBehind.setFocusable(false);
+         mNotificationsScrim.setFocusable(!state.isLowPowerState());
+ 
+         mScrimInFront.setBlendWithMainColor(state.shouldBlendWithMainColor());
+diff --git a/services/core/java/com/android/server/net/NetworkPolicyManagerService.java b/services/core/java/com/android/server/net/NetworkPolicyManagerService.java
+index ad81208b..90ff3161 100644
+--- a/services/core/java/com/android/server/net/NetworkPolicyManagerService.java
++++ b/services/core/java/com/android/server/net/NetworkPolicyManagerService.java
+@@ -2068,8 +2068,12 @@ public class NetworkPolicyManagerService extends INetworkPolicyManager.Stub {
+                     if (subscriberId != null) {
+                         ensureActiveCarrierPolicyAL(subId, subscriberId);
+                         maybeUpdateCarrierPolicyCycleAL(subId, subscriberId);
+-                    } else {
++                    } else if (SubscriptionManager.isValidSubscriptionId(subId)) {
+                         Slog.wtf(TAG, "Missing subscriberId for subId " + subId);
++                    } else {
++                        // A dual-SIM device with an empty slot broadcasts the change
++                        // with an invalid subId; there is no subscriberId to find.
++                        Slog.d(TAG, "Ignoring carrier config change for invalid subId " + subId);
+                     }
+ 
+                     // update network and notification rules, as the data cycle changed and it's

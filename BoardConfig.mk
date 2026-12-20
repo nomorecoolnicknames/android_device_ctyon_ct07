@@ -4,6 +4,8 @@
 
 DEVICE_PATH := device/bird/ct07
 
+include vendor/lineage/config/BoardConfigLineage.mk
+
 # Architecture: 32-bit userspace on Cortex-A53, under a 64-bit (arm64) kernel.
 TARGET_ARCH := arm
 TARGET_ARCH_VARIANT := armv8-a
@@ -54,6 +56,7 @@ TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/kernel
 TARGET_KERNEL_SOURCE := kernel/bird/ct07
 TARGET_FORCE_PREBUILT_KERNEL := true
 TARGET_KERNEL_CONFIG := ct07_go_defconfig
+TARGET_KERNEL_VERSION := 3.18
 
 # Partitions (stock GPT)
 BOARD_BOOTIMAGE_PARTITION_SIZE := 16777216
@@ -65,6 +68,9 @@ TARGET_USERIMAGES_USE_EXT4 := true
 BOARD_CACHEIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4
 AB_OTA_UPDATER := false
+TARGET_COPY_OUT_VENDOR := system/vendor
+TARGET_COPY_OUT_SYSTEM_EXT := system/system_ext
+TARGET_COPY_OUT_PRODUCT := system/product
 
 # Mount points of fstab.mt6735 entries. On Android 11 the root is the
 # read-only system image, so init cannot create them at boot.
@@ -88,7 +94,7 @@ TARGET_RELEASETOOLS_EXTENSIONS := $(DEVICE_PATH)
 TARGET_SYSTEM_PROP += $(DEVICE_PATH)/system.prop
 
 # SELinux: labels for the MediaTek GPU nodes (mali0, /proc/ged)
-BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy
+BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy
 
 # SELinux: the M-era MTK rules violate neverallows; runtime is permissive.
 # Without a split policy the build compiles one monolithic /sepolicy into
@@ -96,12 +102,9 @@ BOARD_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy
 # into it as vendor policy.
 SELINUX_IGNORE_NEVERALLOWS := true
 
-# Preopt the apps too. Android 11 defaults this to true only for eng builds
-# (build/make/core/dex_preopt_config.mk); kept explicit so that the apps do
-# not run unverified from the APK until the phone sits idle on a charger.
-# Default filter quicken; speed for the apps that are always running
-# (lineage_ct07.mk).
-WITH_DEXPREOPT_BOOT_IMG_AND_SYSTEM_SERVER_ONLY := false
+# Preopt only boot image and system server so Android 13 fits inside
+# CT07's 1232 MiB stock /system partition.
+WITH_DEXPREOPT_BOOT_IMG_AND_SYSTEM_SERVER_ONLY := true
 
 # jemalloc low-memory configuration (Android Go): one arena, no thread cache
 # (external/jemalloc_new/Android.bp).
@@ -201,6 +204,10 @@ TARGET_LD_SHIM_LIBS := \
 
 # Stock M blobs: their DT_NEEDED lists are not mirrored in the prebuilt modules.
 BUILD_BROKEN_PREBUILT_ELF_FILES := true
+BUILD_BROKEN_ELF_PREBUILT_PRODUCT_COPY_FILES := true
+BUILD_BROKEN_DUP_RULES := true
+BUILD_BROKEN_VENDOR_PROPERTY_NAMESPACE := true
+BUILD_BROKEN_MISSING_REQUIRED_MODULES := true
 
 # mtk-oss generates a few tables at build time from the stock blobs.
 # mtkoss-sysroot/system points at vendor/ctyon/ct07/proprietary.

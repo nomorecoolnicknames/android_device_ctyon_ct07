@@ -67,7 +67,7 @@ LOCAL_MODULE := RemoveStockApps
 LOCAL_MODULE_CLASS := APPS
 LOCAL_MODULE_TAGS := optional
 LOCAL_OVERRIDES_PACKAGES := \
-    Jelly Calendar DeskClock ExactCalculator Eleven Gallery2 Contacts Snap \
+    Aperture Jelly Calendar Etar DeskClock ExactCalculator Eleven Gallery2 Contacts Snap \
     Recorder MonoLaunch \
     Home Launcher2 Launcher3 Launcher3QuickStep Trebuchet TrebuchetQuickStep
 LOCAL_UNINSTALLABLE_MODULE := true
