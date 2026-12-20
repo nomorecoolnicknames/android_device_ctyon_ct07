@@ -125,6 +125,7 @@ on post-fs-data
 
 # GPS
     mkdir /data/gps_mnl 0771 gps system
+    mkdir /data/mpe_mnl 0771 gps system
     mkdir /data/misc/gps 0770 gps system
 
     # NFC
@@ -887,7 +888,7 @@ service wifi2agps /system/bin/wifi2agps
     user wifi
     group gps inet
 
-service mnld /system/xbin/mnld
+service mnld /system/bin/mnld
     class main
     user gps
     group gps inet misc sdcard_rw sdcard_r media_rw system radio
