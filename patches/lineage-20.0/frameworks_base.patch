@@ -208,33 +208,157 @@ diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/notification/s
 index c59512d1..e6ae3a87 100644
 --- a/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java
 +++ b/packages/SystemUI/src/com/android/systemui/statusbar/notification/stack/NotificationStackScrollLayout.java
-@@ -4051,7 +4051,7 @@ public class NotificationStackScrollLayout extends ViewGroup implements Dumpable
-      */
-     private boolean moveFocusBetweenRows() {
-         return getResources().getConfiguration().touchscreen == Configuration.TOUCHSCREEN_NOTOUCH
--                && isExpanded() && !onKeyguard() && !mQsExpanded;
-+                && isExpanded() && !onKeyguard() && !mQsFullScreen;
+@@ -4043,6 +4043,150 @@ public class NotificationStackScrollLayout extends ViewGroup implements Dumpable
+         }
      }
  
-     /** Rows the D-pad visits: notifications, section headers and the footer. */
-@@ -4146,12 +4146,14 @@ public class NotificationStackScrollLayout extends ViewGroup implements Dumpable
-      * so look in the quick tile row when there is one.
-      */
-     private View lowestQsFocusable() {
--        if (mQsContainer == null) {
++    /**
++     * Keypad phones without a touch panel: the D-pad moves between the rows in list order and
++     * scrolls the focused row into view. All children are laid out at the top and placed with
++     * translations, which FocusFinder does not see, and rows that do not fit are hidden in the
++     * shelf, so the focus stopped at the last row on screen and the list never scrolled.
++     */
++    private boolean moveFocusBetweenRows() {
++        return getResources().getConfiguration().touchscreen == Configuration.TOUCHSCREEN_NOTOUCH
++                && isExpanded() && !onKeyguard() && !mQsFullScreen;
++    }
++
++    /** Rows the D-pad visits: notifications, section headers and the footer. */
++    private boolean isFocusRow(View child) {
++        return child.getVisibility() != View.GONE
++                && (child instanceof ExpandableNotificationRow || child == mFooterView
++                        || child instanceof SectionHeaderView);
++    }
++
++    @Override
++    public void requestChildFocus(View child, View focused) {
++        super.requestChildFocus(child, focused);
++        if (moveFocusBetweenRows() && mForcedScroll == null && isFocusRow(child)) {
++            scrollToShow((ExpandableView) child);
++        }
++    }
++
++    @Override
++    public View focusSearch(View focused, int direction) {
++        final View row = moveFocusBetweenRows() ? childContaining(focused) : null;
++        if (row != null && (direction == FOCUS_DOWN || direction == FOCUS_UP)) {
++            final View next = rowAfter(row, direction);
++            if (next != null) {
++                // A row in the shelf is hidden and cannot take the focus: scroll it out first.
++                scrollToShow((ExpandableView) next);
++                final ArrayList<View> focusables = new ArrayList<>();
++                next.addFocusables(focusables, direction);
++                return focusables.isEmpty() ? focused : focusables.get(0);
++            }
++            if (direction == FOCUS_DOWN) {
++                return focused;
++            }
++            // Up from the first row: into the quick settings above.
++            final View tile = lowestQsFocusable();
++            if (tile != null) {
++                return tile;
++            }
++        } else if (row != null && (direction == FOCUS_LEFT || direction == FOCUS_RIGHT)) {
++            // Sideways only within the row (e.g. the two footer buttons): for FocusFinder the
++            // other rows overlap this one, so it would jump into them.
++            final View result = super.focusSearch(focused, direction);
++            return result != null && childContaining(result) == row ? result : focused;
++        }
++        return super.focusSearch(focused, direction);
++    }
++
++    /** The child of this layout that contains the view, or null. */
++    private View childContaining(View view) {
++        View v = view;
++        while (v != null && v.getParent() != this) {
++            v = v.getParent() instanceof View ? (View) v.getParent() : null;
++        }
++        return v;
++    }
++
++    /** The next row in list order, null at the end. */
++    private View rowAfter(View row, int direction) {
++        final int step = direction == FOCUS_DOWN ? 1 : -1;
++        for (int i = indexOfChild(row) + step; i >= 0 && i < getChildCount(); i += step) {
++            final View child = getChildAt(i);
++            if (isFocusRow(child)) {
++                return child;
++            }
++        }
++        return null;
++    }
++
++    /** Scrolls so that the whole child is above the shelf and below the top of the stack. */
++    private void scrollToShow(ExpandableView child) {
++        final int top = getPositionInLinearLayout(child);
++        final int bottom = top + child.getIntrinsicHeight();
++        final int visibleHeight = mAmbientState.getInnerHeight()
++                - (mShelf != null ? mShelf.getIntrinsicHeight() : 0);
++        int target = mOwnScrollY;
++        if (top < target) {
++            target = top;
++        } else if (bottom - target > visibleHeight) {
++            target = bottom - visibleHeight;
++        }
++        target = Math.max(0, Math.min(target, getScrollRange()));
++        if (target != mOwnScrollY) {
++            mScroller.forceFinished(true);
++            setOwnScrollY(target);
++            // Place the rows now: the focus cannot move to a row that is still hidden.
++            updateChildren();
++        }
++    }
++
++    /**
++     * The leftmost focusable of the lowest row of the quick settings shown above the list, not
++     * their containers. The expanded quick settings panel is hidden but still counts as visible,
++     * so look in the quick tile row when there is one.
++     */
++    private View lowestQsFocusable() {
 +        final View root = getRootView();
 +        final View qsContainer = root != null ? root.findViewById(R.id.qs_frame) : null;
 +        if (!(qsContainer instanceof ViewGroup)) {
-             return null;
-         }
--        final View quickTiles = mQsContainer.findViewById(R.id.quick_qs_panel);
++            return null;
++        }
 +        final View quickTiles = qsContainer.findViewById(R.id.quick_qs_panel);
-         final ViewGroup source = quickTiles instanceof ViewGroup && quickTiles.isShown()
--                ? (ViewGroup) quickTiles : mQsContainer;
++        final ViewGroup source = quickTiles instanceof ViewGroup && quickTiles.isShown()
 +                ? (ViewGroup) quickTiles : (ViewGroup) qsContainer;
-         final ArrayList<View> focusables = new ArrayList<>();
-         source.addFocusables(focusables, FOCUS_UP);
-         final int[] location = new int[2];
++        final ArrayList<View> focusables = new ArrayList<>();
++        source.addFocusables(focusables, FOCUS_UP);
++        final int[] location = new int[2];
++        View best = null;
++        int bestBottom = Integer.MIN_VALUE;
++        int bestLeft = Integer.MAX_VALUE;
++        for (View view : focusables) {
++            if (containsOtherFocusable(view, focusables)) {
++                continue;
++            }
++            view.getLocationOnScreen(location);
++            final int bottom = location[1] + view.getHeight();
++            if (bottom > bestBottom || (bottom == bestBottom && location[0] < bestLeft)) {
++                best = view;
++                bestBottom = bottom;
++                bestLeft = location[0];
++            }
++        }
++        return best;
++    }
++
++    private static boolean containsOtherFocusable(View view, ArrayList<View> focusables) {
++        for (View other : focusables) {
++            for (View v = other; v != null;
++                    v = v.getParent() instanceof View ? (View) v.getParent() : null) {
++                if (v != other && v == view) {
++                    return true;
++                }
++            }
++        }
++        return false;
++    }
++
+     @ShadeViewRefactor(RefactorComponent.INPUT)
+     public void requestDisallowLongPress() {
+         cancelLongPress();
 diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java
 index 07bc3010..30a4deaa 100644
 --- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimController.java

@@ -2,13 +2,16 @@ diff --git a/src/java/com/android/internal/telephony/RIL.java b/src/java/com/and
 index 5d81ad9..ed220c5 100644
 --- a/src/java/com/android/internal/telephony/RIL.java
 +++ b/src/java/com/android/internal/telephony/RIL.java
-@@ -692,9 +692,9 @@ public class RIL extends BaseCommands implements CommandsInterface {
-             // again; a successful attach in the meantime bumps the cookie and
-             // the replay is ignored.
-             mRilHandler.sendMessageDelayed(
--                    mRilHandler.obtainMessage(EVENT_RADIO_PROXY_DEAD,
--                            mRadioProxyCookie.get()),
--                    IRADIO_GET_SERVICE_DELAY_MILLIS);
+@@ -687,6 +687,15 @@ public class RIL extends BaseCommands implements CommandsInterface {
+         } catch (RemoteException e) {
+             mRadioProxy = null;
+             riljLoge("RadioProxy getService/setResponseFunctions: " + e);
++            // rild can die between getService() and setResponseFunctions();
++            // without a retry mRadioProxy stays null until the phone process
++            // restarts. Replay the proxy-death event, which gets the service
++            // again; a successful attach in the meantime bumps the cookie and
++            // the replay is ignored.
++            mRilHandler.sendMessageDelayed(
 +                    mRilHandler.obtainMessage(EVENT_RADIO_PROXY_DEAD, RADIO_SERVICE, 0,
 +                            mServiceCookies.get(RADIO_SERVICE).get()),
 +                    4000 /* IRADIO_GET_SERVICE_DELAY_MILLIS */);
