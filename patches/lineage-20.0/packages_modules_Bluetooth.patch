@@ -1,0 +1,68 @@
+diff --git a/system/gd/hci/controller.cc b/system/gd/hci/controller.cc
+index 10023e3..a4bddaf 100644
+--- a/system/gd/hci/controller.cc
++++ b/system/gd/hci/controller.cc
+@@ -280,6 +280,18 @@ struct Controller::impl {
+     auto complete_view = ReadLocalExtendedFeaturesCompleteView::Create(view);
+     ASSERT(complete_view.IsValid());
+     ErrorCode status = complete_view.GetStatus();
++    // Some controllers announce a maximum page they cannot read.  The MediaTek
++    // CONSYS Bluetooth 4.0 core of the Meizu M5c ("MTK MT0335") answers pages
++    // 0 and 1 with maximum page 2, and page 2 with 0x30 (Parameter Out Of
++    // Mandatory Range).  Keep the pages already read instead of aborting the
++    // stack; a controller that cannot even give page 0 still aborts.
++    if (status != ErrorCode::SUCCESS && !extended_lmp_features_array_.empty()) {
++      LOG_WARN("Read Local Extended Features page %zu failed: %s; using the first %zu page(s)",
++               extended_lmp_features_array_.size(), ErrorCodeText(status).c_str(),
++               extended_lmp_features_array_.size());
++      promise.set_value();
++      return;
++    }
+     ASSERT_LOG(status == ErrorCode::SUCCESS, "Status 0x%02hhx, %s", status, ErrorCodeText(status).c_str());
+     uint8_t page_number = complete_view.GetPageNumber();
+     extended_lmp_features_array_.push_back(complete_view.GetExtendedLmpFeatures());
+diff --git a/system/gd/hci/hci_layer.cc b/system/gd/hci/hci_layer.cc
+index 9c23529..3042535 100644
+--- a/system/gd/hci/hci_layer.cc
++++ b/system/gd/hci/hci_layer.cc
+@@ -338,19 +338,32 @@ struct HciLayer::impl {
+           auto view = CommandCompleteView::Create(event);
+           ASSERT(view.IsValid());
+           auto op_code = view.GetCommandOpCode();
+-          ASSERT_LOG(op_code == OpCode::NONE,
+-            "Received %s event with OpCode 0x%02hx (%s) without a waiting command"
+-            "(is the HAL sending commands, but not handling the events?)",
+-            EventCodeText(event_code).c_str(), op_code, OpCodeText(op_code).c_str());
++          // Some vendor HALs/controllers send COMMAND_COMPLETE events for
++          // commands that were not issued by the stack (observed: OpCode
++          // 0xfcbd on the MediaTek MT6737M Bluetooth core of the Meizu M5c
++          // during pairing).  The old ASSERT_LOG aborted the Bluetooth
++          // process when command_queue_ was empty; drop the stray event and
++          // keep running.  OpCode::NONE flow-control events still go through
++          // so send_next_command() is called as required by the spec.
++          if (op_code != OpCode::NONE) {
++            LOG_ERROR(
++              "Dropping %s event with OpCode 0x%02hx (%s) without a waiting command "
++              "(is the HAL sending commands, but not handling the events?)",
++              EventCodeText(event_code).c_str(), op_code, OpCodeText(op_code).c_str());
++            return;
++          }
+       }
+       if (event_code == EventCode::COMMAND_STATUS) {
+           auto view = CommandStatusView::Create(event);
+           ASSERT(view.IsValid());
+           auto op_code = view.GetCommandOpCode();
+-          ASSERT_LOG(op_code == OpCode::NONE,
+-            "Received %s event with OpCode 0x%02hx (%s) without a waiting command"
+-            "(is the HAL sending commands, but not handling the events?)",
+-            EventCodeText(event_code).c_str(), op_code, OpCodeText(op_code).c_str());
++          if (op_code != OpCode::NONE) {
++            LOG_ERROR(
++              "Dropping %s event with OpCode 0x%02hx (%s) without a waiting command "
++              "(is the HAL sending commands, but not handling the events?)",
++              EventCodeText(event_code).c_str(), op_code, OpCodeText(op_code).c_str());
++            return;
++          }
+       }
+       std::unique_ptr<CommandView> no_waiting_command{nullptr};
+       log_hci_event(no_waiting_command, event, module_.GetDependency<storage::StorageModule>());

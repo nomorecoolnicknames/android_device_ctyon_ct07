@@ -1,3 +1,18 @@
+diff --git a/audio/common/all-versions/default/service/service.cpp b/audio/common/all-versions/default/service/service.cpp
+index a0d5c8b..b4f2e1d 100644
+--- a/audio/common/all-versions/default/service/service.cpp
++++ b/audio/common/all-versions/default/service/service.cpp
+@@ -79,7 +79,9 @@ int main(int /* argc */, char* /* argv */ []) {
+     // start a threadpool for vndbinder interactions
+     ::android::ProcessState::self()->startThreadPool();
+ 
+-    ABinderProcess_setThreadPoolMaxThreadCount(1);
++    // Non-Treble shares a single libbinder.so ProcessState (default 15 threads);
++    // passing 1 aborts with "Binder threadpool cannot be shrunk after starting".
++    ABinderProcess_setThreadPoolMaxThreadCount(15);
+     ABinderProcess_startThreadPool();
+ 
+     const int32_t defaultValue = -1;
 diff --git a/bluetooth/1.0/default/h4_protocol.cc b/bluetooth/1.0/default/h4_protocol.cc
 index 2459687..52e4899 100644
 --- a/bluetooth/1.0/default/h4_protocol.cc
@@ -232,7 +247,7 @@ index 52201f5..35eebdb 100644
  #include <hidl/LegacySupport.h>
  #include <malloc.h>
  #include <signal.h>
-@@ -47,8 +48,18 @@ int main()
+@@ -47,8 +48,29 @@ int main()
      // "received signal 13"). With SIGPIPE ignored the write just fails with EPIPE.
      signal(SIGPIPE, SIG_IGN);
      // The camera HAL may communicate to other vendor components via
@@ -240,6 +255,17 @@ index 52201f5..35eebdb 100644
 -    android::ProcessState::initWithDriver("/dev/vndbinder");
 +    // /dev/binder on non-Treble legacy devices.
 +    android::ProcessState::initWithDriver("/dev/binder");
++
++    // Legacy MTK camera blobs (libcam.iopipe_FrmB.so) join an already-joined
++    // or detached pthread on camera close/switch; target SDK 25 restores the
++    // pre-O ESRCH behavior instead of bionic aborting.
++    if (auto set_sdk = reinterpret_cast<void (*)(int)>(
++                dlsym(RTLD_DEFAULT, "__loader_android_set_application_target_sdk_version"));
++        set_sdk != nullptr) {
++        set_sdk(25);
++    } else {
++        ALOGW("no __loader_android_set_application_target_sdk_version: %s", dlerror());
++    }
 +
 +    // The MediaTek metadata providers look up per-sensor tables by name,
 +    // which needs the sensor libraries in the global symbol scope.
