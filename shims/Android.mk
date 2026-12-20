@@ -5,7 +5,7 @@ include $(CLEAR_VARS)
 LOCAL_MODULE := libshim_ct07
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := ct07_shim.c strdup16to8.c strdup8to16.c
-LOCAL_SHARED_LIBRARIES := libc liblog
+LOCAL_SHARED_LIBRARIES := libc libdl liblog
 LOCAL_MULTILIB := 32
 include $(BUILD_SHARED_LIBRARY)
 
@@ -43,7 +43,7 @@ include $(CLEAR_VARS)
 LOCAL_MODULE := libshim_ct07_ui
 LOCAL_MODULE_TAGS := optional
 LOCAL_SRC_FILES := ui_r.cpp
-LOCAL_SHARED_LIBRARIES := libui libgui libbinder libutils
+LOCAL_SHARED_LIBRARIES := libui libgui libbinder libutils liblog
 LOCAL_MULTILIB := 32
 include $(BUILD_SHARED_LIBRARY)
 

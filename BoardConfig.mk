@@ -174,6 +174,7 @@ TARGET_LD_SHIM_LIBS := \
     /system/lib/libgui_ext.so|/system/lib/libshim_ct07_ui.so \
     /system/lib/libMtkOmxVdecEx.so|/system/lib/libshim_ct07_ui.so \
     /system/lib/libcam_utils.so|/system/lib/libshim_ct07_ui.so \
+    /system/lib/libcam_utils.so|/system/lib/libinput.so \
     /system/lib/libcam.camnode.so|/system/lib/libshim_ct07_ui.so \
     /system/lib/libcam.client.so|/system/lib/libshim_ct07_ui.so \
     /system/lib/libmmsdkservice.feature.so|/system/lib/libshim_ct07_ui.so \
@@ -186,7 +187,8 @@ TARGET_LD_SHIM_LIBS := \
     /system/lib/libvcodecdrv.so|/system/lib/libshim_ct07.so \
     /system/lib/libMtkOmxVdecEx.so|/system/lib/libshim_ct07.so \
     /system/lib/libmtkjpeg.so|/system/lib/libshim_ct07.so \
-    /system/lib/hw/audio.primary.mt6737t.so|/system/lib/libshim_ct07.so \
+    /system/vendor/lib/hw/audio.primary.mt6737t.so|/system/lib/libshim_ct07.so \
+    /system/lib/libradioservice.so|/system/lib/libshim_ct07.so \
     /system/bin/mtk_agpsd|/system/lib/libshim_ct07_icu.so \
     /system/lib/libgui_ext.so|/system/vendor/lib/libmtkshim_gui.so \
     /system/lib/libMtkOmxVdecEx.so|/system/vendor/lib/libmtkshim_gui.so \
