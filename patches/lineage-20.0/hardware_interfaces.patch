@@ -247,7 +247,7 @@ index 52201f5..35eebdb 100644
  #include <hidl/LegacySupport.h>
  #include <malloc.h>
  #include <signal.h>
-@@ -47,8 +48,29 @@ int main()
+@@ -47,8 +48,30 @@ int main()
      // "received signal 13"). With SIGPIPE ignored the write just fails with EPIPE.
      signal(SIGPIPE, SIG_IGN);
      // The camera HAL may communicate to other vendor components via
@@ -268,8 +268,9 @@ index 52201f5..35eebdb 100644
 +    }
 +
 +    // The MediaTek metadata providers look up per-sensor tables by name,
-+    // which needs the sensor libraries in the global symbol scope.
-+    for (const char* lib : {"libcam.halsensor.so", "libmtkcam_metastore.so"}) {
++    // which needs the sensor and metadata libraries in the global symbol scope.
++    for (const char* lib : {"libcam.halsensor.so", "libcam.metadataprovider.so",
++                            "libshim_ct07_ui.so"}) {
 +        if (dlopen(lib, RTLD_NOW | RTLD_GLOBAL) == nullptr) {
 +            ALOGW("%s not loaded globally: %s", lib, dlerror());
 +        } else {

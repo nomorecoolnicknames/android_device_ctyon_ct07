@@ -38,12 +38,12 @@ LOCAL_SHARED_LIBRARIES := libc libutils
 LOCAL_MULTILIB := 32
 include $(BUILD_SHARED_LIBRARY)
 
-# Old signatures of libui and libgui (ui_r.cpp).
+# Old signatures of libui and libgui (ui_r.cpp) + HAL3 camera static metadata (cam_meta.c).
 include $(CLEAR_VARS)
 LOCAL_MODULE := libshim_ct07_ui
 LOCAL_MODULE_TAGS := optional
-LOCAL_SRC_FILES := ui_r.cpp
-LOCAL_SHARED_LIBRARIES := libui libgui libbinder libutils liblog
+LOCAL_SRC_FILES := ui_r.cpp cam_meta.c
+LOCAL_SHARED_LIBRARIES := libui libgui libbinder libutils liblog libdl
 LOCAL_MULTILIB := 32
 include $(BUILD_SHARED_LIBRARY)
 

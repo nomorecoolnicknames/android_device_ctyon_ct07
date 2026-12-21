@@ -38,6 +38,9 @@ ro.vendor.vintf.legacy_kernel=true
 # handles of its own process; the hardware/interfaces patch makes
 # CameraSource record from YUV callbacks when this is set.
 ro.camera.legacy_hal1_yuv_recording=1
+# Android 13 CameraService dropped Camera HAL 1.0 (device@1.0) and requires
+# HIDL device@3.x. Stock camera.mt6737t.so exposes HAL 3.2 with this set.
+debug.camera.force_device=3
 
 # mtk-ril logs every AT command and answer (tag AT) and its own steps (tag
 # RIL) at DEBUG, among them dialled and calling numbers, SMS PDUs, USSD
