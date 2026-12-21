@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compact single-line toolbar matching actionBarSize (56dp) for CT07 240x320 ldpi
+         (stock 179dp collapsing header eats nearly half the screen) -->
+    <dimen name="settingslib_toolbar_layout_height">56dp</dimen>
+    <dimen name="settingslib_scrim_visible_height_trigger">52dp</dimen>
+    <dimen name="expanded_title_margin_start">12dp</dimen>
+    <dimen name="expanded_title_margin_end">12dp</dimen>
+</resources>

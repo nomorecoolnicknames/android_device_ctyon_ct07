@@ -1,15 +1,75 @@
+diff --git a/res/layout/homepage_preference.xml b/res/layout/homepage_preference.xml
+--- a/res/layout/homepage_preference.xml
++++ b/res/layout/homepage_preference.xml
+@@ -30,7 +30,7 @@
+         android:id="@+id/icon_frame"
+         android:layout_width="wrap_content"
+         android:layout_height="wrap_content"
+-        android:minWidth="48dp"
++        android:minWidth="32dp"
+         android:gravity="end|center_vertical"
+         android:orientation="horizontal"
+         android:paddingStart="@dimen/homepage_preference_icon_padding_start"
+@@ -39,10 +39,10 @@
+ 
+         <androidx.preference.internal.PreferenceImageView
+             android:id="@android:id/icon"
+-            android:layout_width="24dp"
+-            android:layout_height="24dp"
+-            app:maxWidth="48dp"
+-            app:maxHeight="48dp"/>
++            android:layout_width="20dp"
++            android:layout_height="20dp"
++            app:maxWidth="28dp"
++            app:maxHeight="28dp"/>
+ 
+     </LinearLayout>
+ 
+@@ -51,10 +51,10 @@
+         android:layout_width="0dp"
+         android:layout_height="wrap_content"
+         android:layout_weight="1"
+-        android:paddingTop="16dp"
+-        android:paddingBottom="16dp"
++        android:paddingTop="6dp"
++        android:paddingBottom="6dp"
+         android:paddingStart="@dimen/homepage_preference_text_padding_start"
+-        android:paddingEnd="24dp">
++        android:paddingEnd="8dp">
+ 
+         <TextView
+             android:id="@android:id/title"
+@@ -76,7 +76,8 @@
+             android:textAlignment="viewStart"
+             android:textAppearance="?android:attr/textAppearanceSmall"
+             android:textColor="?android:attr/textColorSecondary"
+-            android:maxLines="4"
++            android:maxLines="2"
++            android:ellipsize="end"
+             android:hyphenationFrequency="normalFast"
+             android:lineBreakWordStyle="phrase"
+             style="@style/PreferenceSummaryTextStyle"/>
 diff --git a/src/com/android/settings/homepage/SettingsHomepageActivity.java b/src/com/android/settings/homepage/SettingsHomepageActivity.java
-index 98c743a..ba4ce61 100644
 --- a/src/com/android/settings/homepage/SettingsHomepageActivity.java
 +++ b/src/com/android/settings/homepage/SettingsHomepageActivity.java
-@@ -658,6 +658,12 @@ public class SettingsHomepageActivity extends FragmentActivity implements
+@@ -658,6 +658,22 @@
      private void initHomepageContainer() {
          final View view = findViewById(R.id.homepage_container);
          // Prevent inner RecyclerView gets focus and invokes scrolling.
 +        // Not on a keypad: the container would keep the focus, so the D-pad
-+        // only scrolls the page and no row can be selected.
++        // only scrolls the page and no row can be selected. Also hide the
++        // oversized avatar spacer and giant Material You homepage title so
++        // the 240x320 screen shows the settings list instead of empty space.
 +        if (getResources().getConfiguration().touchscreen
 +                == android.content.res.Configuration.TOUCHSCREEN_NOTOUCH) {
++            final View avatar = findViewById(R.id.account_avatar);
++            if (avatar != null) {
++                avatar.setVisibility(View.GONE);
++            }
++            final View title = findViewById(R.id.homepage_title);
++            if (title != null) {
++                title.setVisibility(View.GONE);
++            }
 +            return;
 +        }
          view.setFocusableInTouchMode(true);

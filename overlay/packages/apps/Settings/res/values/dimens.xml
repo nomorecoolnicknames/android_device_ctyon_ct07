@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compact homepage header, search bar, and list rows for CT07 240x320 ldpi screen -->
+    <dimen name="avatar_length">0dp</dimen>
+    <dimen name="avatar_margin_top">0dp</dimen>
+    <dimen name="avatar_margin_end">0dp</dimen>
+
+    <dimen name="homepage_title_margin_bottom">0dp</dimen>
+    <dimen name="homepage_title_margin_horizontal">8dp</dimen>
+
+    <dimen name="search_bar_margin">4dp</dimen>
+    <dimen name="search_bar_height">34dp</dimen>
+    <dimen name="search_bar_text_size">14sp</dimen>
+    <dimen name="search_bar_corner_radius">17dp</dimen>
+    <dimen name="search_bar_content_inset">36dp</dimen>
+    <dimen name="search_bar_padding_start">2dp</dimen>
+    <dimen name="search_bar_padding_end">8dp</dimen>
+    <dimen name="search_bar_title_padding_start">0dp</dimen>
+
+    <dimen name="homepage_preference_min_height">48dp</dimen>
+    <dimen name="homepage_preference_icon_padding_start">8dp</dimen>
+    <dimen name="homepage_preference_text_padding_start">10dp</dimen>
+    <dimen name="homepage_preference_corner_radius">12dp</dimen>
+
+    <!-- Compact SettingsLib preference padding -->
+    <dimen name="settingslib_listPreferredItemPaddingStart">10dp</dimen>
+    <dimen name="settingslib_listPreferredItemPaddingEnd">10dp</dimen>
+    <dimen name="settingslib_preferenceIconSize">20dp</dimen>
+    <dimen name="app_icon_min_width">40dp</dimen>
+    <dimen name="two_target_min_width">52dp</dimen>
+</resources>
