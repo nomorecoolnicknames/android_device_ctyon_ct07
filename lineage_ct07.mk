@@ -58,6 +58,8 @@ PRODUCT_DEX_PREOPT_DEFAULT_COMPILER_FILTER := verify
 PRODUCT_DEXPREOPT_SPEED_APPS += \
     SystemUI \
     Settings \
-    KeyLauncher \
+    KeyLauncher KeyPhone KeySMS KeyContacts KeyClock KeyCalendar KeyCalc \
+    KeyMusic KeyGallery KeyFiles KeyRecorder KeyBrowser KeyTorch KeyGames \
+    KeyCamera KeyPhoto NotPipe \
     TraditionalT9 \
     MonoLaunch
