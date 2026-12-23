@@ -135,6 +135,9 @@ PRODUCT_PACKAGES += CT07SettingsOverlay
 # killer is the last resort. ro.lmk.medium/critical apply to the vmpressure
 # mode; with PSI (ct07-lowram.rc) lmkd uses the low-RAM PSI defaults.
 PRODUCT_PROPERTY_OVERRIDES += ro.lmk.critical=101
+# The kernel has no PSI, so lmkd listens to vmpressure, and there every medium event
+# kills a cached app even with 100 MB available. Look at free memory and page cache first.
+PRODUCT_PROPERTY_OVERRIDES += ro.lmk.use_minfree_levels=true
 
 # Memory: zram swap after boot
 PRODUCT_COPY_FILES += \
