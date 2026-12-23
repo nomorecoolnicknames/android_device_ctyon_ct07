@@ -21,3 +21,15 @@ on property:sys.boot_completed=1
 on property:persist.ct07.lmk_psi=0
     setprop ro.lmk.use_psi false
     setprop lmkd.reinit 1
+
+# init.rc copies /dev/cpuset/cpus into every cpuset. The hotplug driver (hps)
+# keeps only one core online when idle, so the copy may be just "0", and then
+# the whole system stays on one core for good. Ask for all cores: the kernel
+# keeps the requested mask and puts returning cores back.
+on init
+    write /dev/cpuset/top-app/cpus 0-3
+    write /dev/cpuset/foreground/cpus 0-3
+    write /dev/cpuset/background/cpus 0-3
+    write /dev/cpuset/system-background/cpus 0-3
+    write /dev/cpuset/restricted/cpus 0-3
+    write /dev/cpuset/camera-daemon/cpus 0-3
