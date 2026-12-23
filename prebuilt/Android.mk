@@ -14,6 +14,7 @@ LOCAL_NOTICE_FILE := $(LOCAL_PATH)/app/NOTICE
 LOCAL_MODULE_SUFFIX := $(COMMON_ANDROID_PACKAGE_SUFFIX)
 LOCAL_CERTIFICATE := testkey
 LOCAL_OVERRIDES_PACKAGES := LatinIME
+LOCAL_OPTIONAL_USES_LIBRARIES := androidx.window.extensions androidx.window.sidecar
 include $(BUILD_PREBUILT)
 
 # Base apps that need a touchscreen, or keep background services running on
