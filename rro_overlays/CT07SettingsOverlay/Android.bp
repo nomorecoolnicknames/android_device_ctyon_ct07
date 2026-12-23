@@ -1,0 +1,8 @@
+//
+// Compact Settings UI overlay for Ctyon CT07 (240x320 ldpi, keypad-only)
+//
+
+runtime_resource_overlay {
+    name: "CT07SettingsOverlay",
+    product_specific: true,
+}

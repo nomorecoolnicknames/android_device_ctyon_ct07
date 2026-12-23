@@ -125,6 +125,11 @@ PRODUCT_PACKAGES += RemovePackages
 
 DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
 
+# Explicit RRO for compact Settings UI on 240x320 ldpi (overrides both
+# Settings and embedded SettingsLib values-v31 dimensions reliably even
+# without PRODUCT_ENFORCE_RRO_TARGETS).
+PRODUCT_PACKAGES += CT07SettingsOverlay
+
 # lmkd: under critical pressure kill only adj > 100, so the foreground app
 # and visible/perceptible services (VPN, music) survive; the kernel OOM
 # killer is the last resort. ro.lmk.medium/critical apply to the vmpressure
