@@ -7,13 +7,19 @@ PRODUCT_COPY_FILES += \
 
 $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base_telephony.mk)
 
-# lmkd at medium pressure kills from oom_adj 800 (the lmkd default) instead
-# of 700 (go_defaults_512.prop): the previous app (700) is spared, cached
-# (900+) and B services (800) go first anyway. Put in prop.default (loaded
-# before system/build.prop, and ro.* is write-once) to avoid Android 13's
-# duplicate sysprop error in system/build.prop.
-PRODUCT_DEFAULT_PROPERTY_OVERRIDES += \
-    ro.lmk.medium=800
+# Product-partition property overrides (/system/product/etc/build.prop is
+# loaded last by Android 13 init, overriding /system/build.prop from
+# go_defaults_*.prop and default_art_config.mk without duplicate-sysprop
+# build errors or affecting host dex2oat):
+# - ro.lmk.medium=800: spare the previous app (700) under medium pressure
+# - ro.lmk.kill_heaviest_task=true: evict heavy cached apps before kswapd0
+#   thrashes SystemUI and system_server
+# - dalvik.vm.dex2oat-Xmx=192m: keep on-device dex2oat well below usable
+#   427 MiB RAM (AOSP default is 512m)
+PRODUCT_PRODUCT_PROPERTIES += \
+    ro.lmk.medium=800 \
+    ro.lmk.kill_heaviest_task=true \
+    dalvik.vm.dex2oat-Xmx=192m
 
 $(call inherit-product, $(SRC_TARGET_DIR)/product/go_defaults_512.mk)
 $(call inherit-product, vendor/lineage/config/common_mini_phone.mk)
@@ -45,9 +51,13 @@ PRODUCT_PROPERTY_OVERRIDES += \
     dalvik.vm.heapminfree=512k \
     dalvik.vm.heapmaxfree=2m
 
-# Compiled in full: the status bar, the launcher and the input method run all
-# the time. The other apps get the quicken filter.
+# Default non-critical apps to verify (minimal .vdex footprint in 1232 MiB
+# /system), while AOT-compiling the core interactive apps so they do not
+# trigger live JIT/kswapd thrashing on 512 MB RAM.
+PRODUCT_DEX_PREOPT_DEFAULT_COMPILER_FILTER := verify
 PRODUCT_DEXPREOPT_SPEED_APPS += \
     SystemUI \
-    MonoLaunch \
-    TraditionalT9
+    Settings \
+    KeyLauncher \
+    TraditionalT9 \
+    MonoLaunch

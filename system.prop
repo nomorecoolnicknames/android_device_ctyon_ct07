@@ -23,6 +23,11 @@ debug.hwui.use_buffer_age=false
 debug.hwui.use_partial_updates=false
 debug.renderengine.backend=gles
 
+# Disable expensive Android 13 window/launcher blur passes on Mali-T720.
+ro.surface_flinger.supports_background_blur=0
+ro.sf.blurs_are_expensive=1
+ro.launcher.blur.appLaunch=0
+
 # The speaker amplifier follows the output stream; a shorter standby delay
 # shortens the hiss after the last sound.
 ro.audio.flinger_standbytime_ms=1500

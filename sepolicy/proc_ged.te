@@ -1,12 +1,33 @@
 # Everything that renders with the Mali blobs talks to /proc/ged through ioctls.
+# system/sepolicy/public/domain.te restricts fs_type:file ioctl via allowxperm
+# (TCGETS only), so allowxperm for the GED ioctl range (0x6700-0x67ff) is also
+# required to prevent continuous avc: denied { ioctl } audit storms.
 allow {
     appdomain
     -isolated_app
-    surfaceflinger
-    system_server
-    hal_graphics_composer_default
-    hal_graphics_allocator_default
+    bootanim
     cameraserver
     hal_camera_default
+    hal_graphics_allocator_default
+    hal_graphics_composer_default
     init
+    mediacodec
+    mediaserver
+    surfaceflinger
+    system_server
 } proc_ged:file rw_file_perms;
+
+allowxperm {
+    appdomain
+    -isolated_app
+    bootanim
+    cameraserver
+    hal_camera_default
+    hal_graphics_allocator_default
+    hal_graphics_composer_default
+    init
+    mediacodec
+    mediaserver
+    surfaceflinger
+    system_server
+} proc_ged:file ioctl { 0x6700-0x67ff };

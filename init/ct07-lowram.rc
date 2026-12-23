@@ -11,7 +11,8 @@ on boot
 on property:sys.boot_completed=1
     # Android 11+ ignores ro.vendor.qti.sys.fw.bg_apps_limit; the cached
     # process limit is the activity_manager device_config flag (default 32).
-    exec_background - system system -- /system/bin/device_config put activity_manager max_cached_processes 16
+    # Keep at 8 on 512 MB RAM so cached apps do not thrash zram/kswapd0.
+    exec_background - system system -- /system/bin/device_config put activity_manager max_cached_processes 8
 
 # lmkd pressure source. lmkd uses PSI (/proc/pressure/memory) when the kernel
 # has it and vmpressure otherwise (ro.lmk.use_psi, default true). It starts

@@ -102,9 +102,14 @@ BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy
 # into it as vendor policy.
 SELINUX_IGNORE_NEVERALLOWS := true
 
-# Preopt only boot image and system server so Android 13 fits inside
-# CT07's 1232 MiB stock /system partition.
-WITH_DEXPREOPT_BOOT_IMG_AND_SYSTEM_SERVER_ONLY := true
+# Selective dexpreopt: keep priv-app DEX compressed inside APKs to save
+# ~100 MiB in CT07's 1232 MiB /system partition, strip odex debug info,
+# and preopt core UI apps (PRODUCT_DEXPREOPT_SPEED_APPS in lineage_ct07.mk)
+# while defaulting everything else to verify.
+WITH_DEXPREOPT := true
+WITH_DEXPREOPT_BOOT_IMG_AND_SYSTEM_SERVER_ONLY := false
+WITH_DEXPREOPT_DEBUG_INFO := false
+DONT_UNCOMPRESS_PRIV_APPS_DEXS := true
 
 # jemalloc low-memory configuration (Android Go): one arena, no thread cache
 # (external/jemalloc_new/Android.bp).
