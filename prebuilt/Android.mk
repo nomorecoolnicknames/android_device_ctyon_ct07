@@ -28,7 +28,9 @@ LOCAL_OVERRIDES_PACKAGES := \
     AudioFX \
     Backgrounds \
     BasicDreams \
+    BuiltInPrintService \
     Development \
+    DynamicSystemInstallationService \
     EasterEgg \
     Email \
     Exchange2 \
@@ -46,10 +48,16 @@ LOCAL_OVERRIDES_PACKAGES := \
     LineageSetupWizard \
     LineageYellowAccent \
     LiveWallpapersPicker \
+    LocalTransport \
     LockClock \
+    ManagedProvisioning \
+    OneTimeInitializer \
     PhotoTable \
+    PrintRecommendationService \
+    PrintSpooler \
     Profiles \
     SecureElement \
+    StatementService \
     Terminal \
     Traceur \
     Updater \

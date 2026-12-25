@@ -395,3 +395,19 @@ index ad81208b..90ff3161 100644
                      }
  
                      // update network and notification rules, as the data cycle changed and it's
+diff --git a/services/core/java/com/android/server/webkit/SystemImpl.java b/services/core/java/com/android/server/webkit/SystemImpl.java
+index 5604fc6..4458b8e 100644
+--- a/services/core/java/com/android/server/webkit/SystemImpl.java
++++ b/services/core/java/com/android/server/webkit/SystemImpl.java
+@@ -259,8 +259,9 @@ public class SystemImpl implements SystemInterface {
+ 
+     @Override
+     public boolean isMultiProcessDefaultEnabled() {
+-        // Multiprocess is enabled by default for all devices.
+-        return true;
++        // Multiprocess is enabled by default, except on low-RAM devices: the
++        // separate renderer costs about 50 MB there.
++        return !ActivityManager.isLowRamDeviceStatic();
+     }
+ 
+     // flags declaring we want extra info from the package manager for webview providers
