@@ -6,7 +6,11 @@ on boot
     write /sys/block/zram0/comp_algorithm lz4k
     write /sys/block/zram0/max_comp_streams 4
     swapon_all /vendor/etc/fstab.mt6735
-    write /proc/sys/vm/swappiness 100
+    # Above 100 the kernel prefers zram to dropping file pages, which have to
+    # be read back from a slow eMMC. Opening 8 apps in a row, 3 runs each:
+    # 22.4 s and 450 MB read with 100, 16.5 s and 300 MB with 160. 200 spends
+    # the gain on compression and is erratic.
+    write /proc/sys/vm/swappiness 160
 
 on property:sys.boot_completed=1
     # Android 11+ ignores ro.vendor.qti.sys.fw.bg_apps_limit; the cached
